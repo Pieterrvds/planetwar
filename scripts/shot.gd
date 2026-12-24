@@ -12,6 +12,8 @@ var reflected := false
 var chase: Building
 ## The whistle just before it lands was played.
 var heard := false
+## The view has turned towards the place where it lands.
+var filmed := false
 
 ## Smoke is heavy work for a phone, so only this many rockets leave a trail at once.
 const MAX_TRAILS := 14

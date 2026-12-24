@@ -249,6 +249,10 @@ func _listen(delta: float) -> void:
 			if _whistle_wait <= 0.0:
 				_whistle_wait = 0.45
 				Sound.play("incoming", -7.0, randf_range(0.85, 1.15))
+		if s.is_nuke() and s.target == here and not s.filmed and s.seconds_left() < 2.5:
+			# Turn the planet so you see the hit from the side.
+			s.filmed = true
+			_turn_to(s.target_dir, here, Vector3(0.12, 0.68, 0.72))
 	var up := war.player().buildings.filter(func(b: Building) -> bool: return b.dome_up() and b.is_active()).size()
 	if up < _domes_up:
 		Sound.play("dome_down", -4.0)
@@ -425,11 +429,10 @@ func look_at_building(b: Building) -> void:
 	_turn_to(b.dir)
 
 
-func _turn_to(dir: Vector3) -> void:
-	var p := war.player()
+func _turn_to(dir: Vector3, p: Planet = war.player(), front := Vector3(0.0, 0.3, 0.95)) -> void:
 	_spin = Vector2.ZERO
 	var from := p.global_basis.get_rotation_quaternion()
-	var to := Quaternion((p.global_basis * dir).normalized(), Vector3(0.0, 0.3, 0.95).normalized()) * from
+	var to := Quaternion((p.global_basis * dir).normalized(), front.normalized()) * from
 	create_tween().tween_method(func(share: float) -> void: p.global_basis = Basis(from.slerp(to, share)), 0.0, 1.0, 0.5) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 

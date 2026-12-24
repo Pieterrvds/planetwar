@@ -8,7 +8,11 @@ var _failed := 0
 func _initialize() -> void:
 	PlanetTerrain.blind = true
 	await process_frame
-	for test: Callable in [_craters, _handyman, _breach, _reactor, _upgrades, _saving, _idle_player, _screens]:
+	# Names after "--" run only those tests, so they can run side by side.
+	var only := OS.get_cmdline_user_args()
+	for test: Callable in [_craters, _handyman, _breach, _reactor, _upgrades, _ships, _fleet_saving, _old_save, _domes, _nuclear, _enemies, _saving, _idle_player, _screens]:
+		if not only.is_empty() and not test.get_method() in only:
+			continue
 		print("- ", test.get_method())
 		await test.call()
 	print("FAILED: %d" % _failed if _failed else "All good")
@@ -133,8 +137,207 @@ func _upgrades() -> void:
 	_check(Upgrades.blocked([3, 2, 0], 1) != "", "only one path goes past tier 2")
 
 
+## A planet with water, everything unlocked and plenty in stock.
+func _rich_war(number := 7) -> War:
+	var war := _new_war(0, 1, number)
+	war.arrive(war.planets[1])
+	var me := war.player()
+	me.ore = 1e6
+	me.energy = 1e5
+	me.tech = {"weapons": 5, "energy": 5, "construction": 5}
+	return war
+
+
+func _put(me: Planet, kind: Balance.Kind, tiers: Array) -> Building:
+	_check(me.start_building(kind, me.free_slots()[0]), "building %d can be placed" % kind)
+	var b: Building = me.buildings.back()
+	b.tiers.assign(tiers)
+	b._refresh_stats()
+	b.work(1e6)
+	me.recount()
+	return b
+
+
+func _ships() -> void:
+	var war := _rich_war()
+	var me := war.player()
+	for i in 5:
+		_put(me, Balance.Kind.BASE, [2, 0, 0])
+	var sea := me.terrain.harbours()
+	_check(sea.size() > 3, "there is water to sail on")
+	var limit := me.fleet_limit()
+	_check(limit >= 1 and limit < 8, "the fleet is limited, now %d" % limit)
+	var launched := 0
+	for spot in sea:
+		if me.launch_ship(spot):
+			launched += 1
+	_check(launched == me.fleet_limit() and launched == me.count(Balance.Kind.SHIP, false), "you get exactly as many ships as allowed")
+	var ships := me.buildings.filter(func(b: Building) -> bool: return b.is_ship())
+	for s: Building in ships:
+		s.work(1e6)
+	me.recount()
+	var from: Array = ships.map(func(b: Building) -> Vector3: return b.dir)
+	for i in 1800:
+		war.step(0.1)
+		for s: Building in ships:
+			if is_instance_valid(s) and not s.ruined and not me.terrain.is_sea(s.dir):
+				_check(false, "a ship is on land")
+				war.free()
+				return
+	_check(range(ships.size()).any(func(i: int) -> bool: return is_instance_valid(ships[i]) and ships[i].dir.angle_to(from[i]) > 0.02), "ships sail around")
+	war.free()
+
+
+func _fleet_saving() -> void:
+	var war := _rich_war()
+	var me := war.player()
+	_put(me, Balance.Kind.BASE, [0, 3, 0]).warhead = 0.5
+	me.nuclear = true
+	me.nukes_fired = 2
+	_check(me.launch_ship(me.terrain.harbours()[0]), "a ship can be launched")
+	me.buildings.back().work(1e6)
+	# Follow an enemy ship, wherever there is water for one.
+	var foe := war.planets[1]
+	foe._add_building(Balance.Kind.SHIP, -1, foe.buildings[0].dir)
+	var ship: Building = foe.buildings.back()
+	ship.work(1e6)
+	me.target = foe
+	me.aim_for(ship.dir, ship)
+	_check(me.prey == ship, "you can follow a ship")
+	var data: Dictionary = JSON.parse_string(JSON.stringify(war.to_save()))
+	var copy := War.new()
+	root.add_child(copy)
+	copy.from_save(data)
+	var other := copy.player()
+	_check(other.nuclear and other.nukes_fired == 2, "the nuclear program is kept")
+	_check(other.buildings.any(func(b: Building) -> bool: return absf(b.warhead - 0.5) < 0.001), "a half finished missile is kept")
+	_check(other.buildings.back().is_ship() and other.buildings.back().dir.angle_to(me.buildings.back().dir) < 0.01, "the ship is still in the same place")
+	_check(other.prey != null and other.prey == copy.planets[1].buildings.back(), "the ship you aim at is kept")
+	_check(copy.planets[1].reality == war.planets[1].reality, "the enemy keeps its world")
+	war.free()
+	copy.free()
+
+
+## A match saved by version 2 has none of the new things in it.
+func _old_save() -> void:
+	var war := _new_war(0, 1, 5)
+	war.free()
+	war = War.new()
+	root.add_child(war)
+	war.start(0, 1, 5, [1, 2] as Array[int])
+	war.arrive(war.planets[1])
+	_run(war, 60.0, Bot.new(war.player(), 0.5, 0.0))
+	var data: Dictionary = JSON.parse_string(JSON.stringify(war.to_save()))
+	for p: Dictionary in data.planets:
+		for key in ["reality", "prey", "nuclear", "nukes_fired"]:
+			p.erase(key)
+		p.buildings = p.buildings.filter(func(b: Dictionary) -> bool: return int(b.kind) != Balance.Kind.SHIP)
+		for b: Dictionary in p.buildings:
+			b.erase("warhead")
+	for s: Dictionary in data.shots:
+		s.info.erase("look")
+	var copy := War.new()
+	root.add_child(copy)
+	copy.from_save(data)
+	_check(copy.planets[1].palette.name == "Ember" and copy.planets[2].palette.name == "Frost", "an old match keeps Ember and Frost")
+	_run(copy, 60.0)
+	_check(copy.elapsed > war.elapsed + 50.0 or copy.over, "an old match goes on")
+	war.free()
+	copy.free()
+
+
+func _domes() -> void:
+	var war := _rich_war()
+	var me := war.player()
+	var last := 0.0
+	for tier in 6:
+		var dome := _put(me, Balance.Kind.SHIELD, [0, 0, tier])
+		var size: float = Building.dome_size(dome.stats)
+		_check(size >= last, "a radius upgrade never makes the dome smaller")
+		_check(size < 1.3, "a dome never covers half the planet, size %.2f" % size)
+		last = size
+	_check(last > Balance.DOME * 1.4, "the last upgrade makes the dome much bigger")
+	# All repairs at once, with a queue and a time for each.
+	for b in me.buildings:
+		if b.is_built():
+			b.health = 0.4
+	var hurt := me.damaged().size()
+	_check(hurt >= 6, "the list shows everything that is damaged")
+	_check(me.request_all_repairs() == hurt, "all of them can be ordered at once")
+	war.step(0.1)
+	var waiting := me.damaged().filter(func(b: Building) -> bool: return me.place_in_line(b) > 0)
+	_check(waiting.size() == hurt - me.handymen.size(), "the others wait in line")
+	for h in me.handymen:
+		_check(h.site != null and me.repair_time(h.site) > 0.0, "a busy handyman knows how long it takes")
+	war.free()
+
+
+func _nuclear() -> void:
+	var war := _rich_war()
+	var me := war.player()
+	var foe := war.planets[1]
+	var lab := _put(me, Balance.Kind.LAB, [0, 2, 0])
+	var base := _put(me, Balance.Kind.BASE, [0, 2, 0])
+	_check(not me.start_nuclear(lab), "the Lab must be upgraded first")
+	lab.tiers[1] = 3
+	_check(not me.order_missile(base), "the base needs its silo")
+	base.tiers[1] = 3
+	_check(not me.order_missile(base), "the Lab has to know how first")
+	_check(me.start_nuclear(lab), "the nuclear program starts")
+	_check(not me.start_research("weapons"), "the Lab does one thing at a time")
+	for i in 6000:
+		if not me.nuclear:
+			war.step(0.1)
+	_check(me.nuclear, "the program finishes")
+	_check(me.order_missile(base) and not me.order_missile(base), "one missile at a time")
+	me.target = foe
+	_check(not war.launch_nuke(me), "a missile that is not ready cannot be fired")
+	for i in 1200:
+		if not base.has_missile():
+			war.step(0.1)
+	_check(base.has_missile(), "the missile gets ready")
+	me.target = foe
+	me.aim_for(foe.buildings[0].dir)
+	war.shots.clear()
+	for w in me.buildings:
+		w.reload = 1e6
+	var hp := foe.hp
+	_check(war.launch_nuke(me) and base.warhead < 0.0, "the missile leaves the silo")
+	var nuke := war.nuke_on_its_way(foe)
+	_check(nuke != null and nuke.seconds_left() > Balance.FLIGHT_TIME.x * 1.5, "it flies very slowly")
+	var copy: Dictionary = JSON.parse_string(JSON.stringify(war.to_save()))
+	_check(copy.shots.any(func(s: Dictionary) -> bool: return s.info.has("nuke")), "a flying missile is saved")
+	while war.nuke_on_its_way(foe) != null:
+		war.step(0.1)
+	_check(foe.hp < hp * 0.96, "it does heavy damage")
+	_check(foe.terrain.craters.any(func(c: Array) -> bool: return c[1] >= 0.3), "it leaves a huge crater")
+	# A dome takes half of it, and pointing it at a dome is never better than at open ground.
+	var hit := {"nuke": true, "damage": 1000.0, "crater": 1.0, "pierce": Balance.NUKE.pierce, "raze": 1.0, "drain": 0.0, "beam": false}
+	var dome := _put(me, Balance.Kind.SHIELD, [0, 0, 0])
+	me.hp = 5000.0
+	me.energy = 1e5
+	me.raise_domes()
+	_check(dome.dome_up(), "the dome is up")
+	me.take_hit(dome.dir, hit)
+	_check(me.hp > 4400.0 and me.hp < 5000.0, "a dome halves a nuclear hit, %.0f left" % me.hp)
+	war.free()
+
+
+func _enemies() -> void:
+	var seen := {}
+	for i in 40:
+		var war := _new_war(0, 1, i + 1)
+		var a := war.planets[1].reality
+		var b := war.planets[2].reality
+		_check(a != b and a != 0 and b != 0, "two different enemies")
+		seen[a] = true
+		seen[b] = true
+		war.free()
+	_check(seen.size() == 12, "all twelve worlds turn up, saw %d" % seen.size())
+
+
 func _saving() -> void:
-	SaveGame.path = "user://test_match.json"
+	SaveGame.path = "user://test%s.json" % OS.get_process_id()
 	SaveGame.clear()
 	var war := _new_war(0, 1, 11)
 	war.breach.connect(func(p: Planet) -> void: war.arrive(p))
@@ -183,7 +386,7 @@ func _idle_player() -> void:
 
 ## Starts the real scene, plays, saves, goes back to the title and continues.
 func _screens() -> void:
-	SaveGame.path = "user://test_match.json"
+	SaveGame.path = "user://test%s.json" % OS.get_process_id()
 	SaveGame.clear()
 	var main: GDScript = load("res://scripts/main.gd")
 	main.fixed_seed = 5
@@ -209,6 +412,27 @@ func _screens() -> void:
 	game = current_scene
 	_check(game.state == game.State.PLAYING, "the match continues")
 	_check(game.war.player().count(Balance.Kind.MINE, false) == 1, "your mine is still there")
+	# Every speed, also slow motion.
+	for speed: float in [0.25, 0.5, 1.0, 3.0]:
+		game.hud.speed_chosen.emit(speed)
+		await _frames(3)
+		var before: float = game.war.elapsed
+		var real := Time.get_ticks_usec()
+		await create_timer(0.6, true, false, true).timeout
+		var passed: float = (game.war.elapsed - before) / ((Time.get_ticks_usec() - real) / 1e6)
+		_check(absf(passed / speed - 1.0) < 0.3, "at %.2fx the match runs at %.2fx" % [speed, passed])
+	game.hud.speed_chosen.emit(1.0)
+	game.show_handymen()
+	await _frames(2)
+	_check(game.hud.handyman_sheet.visible, "the handyman overview opens")
+	game.hud.list_pressed.emit()
+	await _frames(2)
+	_check(game.hud.list_sheet.visible and not game.hud.handyman_sheet.visible, "the list of buildings opens")
+	var last: Building = game.war.player().buildings.back()
+	game.hud.list_sheet.chosen.emit(last)
+	await _frames(2)
+	_check(game.hud.building_sheet.visible and game.hud.building_sheet.building == last, "tapping a building in the list opens it")
+	game.close_sheets()
 	game.war.end_peace()
 	await _frames(3)
 	_check(game.state == game.State.BREACH, "ending the quiet start opens the breach")

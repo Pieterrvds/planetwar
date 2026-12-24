@@ -230,7 +230,7 @@ func _dent(r: float, dir: Vector3, crater: Array) -> float:
 		# The bowl of a nuclear hit is wide and stays dry.
 		if d < 1.0:
 			return maxf(r - size * 0.6 * (1.0 - pow(d, 4.0)), Balance.PLANET_RADIUS + 0.02)
-		return r + (0.14 * sin((d - 1.0) / 0.5 * PI) if d < 1.5 else 0.0)
+		return r + (0.2 * sin((d - 1.0) / 0.5 * PI) if d < 1.5 else 0.0)
 	if d < 1.0:
 		return r - size * 0.85 * (1.0 - d * d)
 	if d < 1.5:
@@ -247,6 +247,11 @@ func _shape_point(i: int, near: Array) -> void:
 		var d: float = dir.angle_to(c[0]) / c[1]
 		if d < 1.6:
 			color = color.lerp(palette.scorch, 0.9 * (1.0 - smoothstep(0.75, 1.6, d)))
+			if c[1] >= 0.3:
+				# A nuclear hit: glowing glass in the middle, a pale rim and streaks around it.
+				color = color.lerp(palette.rock.lightened(0.25), 0.75 * exp(-pow((d - 1.12) / 0.13, 2.0)))
+				color = color.lerp(Color(1.0, 0.42, 0.1), 0.85 * (1.0 - smoothstep(0.12, 0.5, d)))
+				color = color.lerp(Color(1.0, 0.8, 0.35), 0.8 * (1.0 - smoothstep(0.0, 0.2, d)))
 	_verts[i] = dir * radius
 	_colors[i] = color
 

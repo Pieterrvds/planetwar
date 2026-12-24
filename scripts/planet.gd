@@ -682,6 +682,9 @@ func take_hit(dir: Vector3, shot: Dictionary) -> String:
 		if rest <= 0.0 and not shot.has("nuke") and randf() < dome.stats.reflect:
 			return "reflected"
 		damage = through + rest
+		if shot.has("nuke"):
+			# No dome survives a nuclear hit, but it takes away half of it.
+			damage = shot.damage * Balance.NUKE.dome
 		if damage < shot.damage * 0.12:
 			return "blocked"
 	hp = maxf(0.0, hp - damage * (1.0 - totals.armour))

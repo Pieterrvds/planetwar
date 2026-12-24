@@ -102,7 +102,7 @@ const REBUILD_SHARE := 0.3
 ## Weapons Factory tier 3 has the silo. Prices follow the length of the match.
 ## share = part of a fresh planet's strength it takes away, reach = how far buildings are hit.
 const NUKE := {"tier": 3, "path": 1, "research": 150.0, "research_ore": 450.0, "ore": 650.0, "growth": 1.3, "energy": 140.0,
-	"time": 80.0, "flight": 2.4, "share": 0.09, "pierce": 0.35, "crater": 0.42, "reach": 0.42}
+	"time": 80.0, "flight": 2.4, "share": 0.09, "pierce": 0.35, "crater": 0.42, "reach": 0.42, "dome": 0.5}
 
 const ASTEROID_PAUSE := Vector2(22.0, 45.0)
 const ASTEROID_ORE := 25.0

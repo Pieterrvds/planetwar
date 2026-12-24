@@ -101,16 +101,17 @@ static func mushroom(planet: Node3D, at: Vector3, up: Vector3) -> void:
 	for i in 3:
 		ring(planet, at + up * (0.05 + 0.1 * i), up, [Color("fff6d8"), Color("ffb45a"), Color("ff7a3a")][i], 1.6 + 0.7 * i, 1.1 + 0.6 * i)
 	# Fireball, stem and cap. The smoke stays white and grey-brown, so it reads against the dark sky.
-	_burst(planet, at, up, _particles(Color(1.0, 0.93, 0.7), 1.0, 5, 0.9, true), 0.9, 80.0, 1.0)
-	_burst(planet, at, up, _particles(Color(1.0, 0.55, 0.16), 0.5, 26, 2.0, true), 2.2, 50.0, 1.8)
-	var stem := _particles(Color(0.78, 0.66, 0.56, 0.9), 0.27, 34, 5.5)
-	_burst(planet, at, up, stem, 1.7, 5.0, 1.05)
-	stem.explosiveness = 0.55
-	var hot := _particles(Color(1.0, 0.5, 0.15), 0.3, 18, 3.2, true)
-	_burst(planet, at + up * 0.6, up, hot, 1.1, 28.0, 0.8)
-	var cap := _particles(Color(0.9, 0.82, 0.74, 0.95), 0.5, 30, 6.5)
-	_burst(planet, at + up * 1.25, up, cap, 0.95, 100.0, 0.75)
-	var skirt := _particles(Color(0.7, 0.6, 0.5, 0.75), 0.36, 26, 4.0)
+	_burst(planet, at + up * 0.3, up, _particles(Color(1.0, 0.95, 0.75), 1.5, 4, 1.0, true), 0.5, 80.0, 1.0)
+	_burst(planet, at, up, _particles(Color(1.0, 0.55, 0.16), 0.55, 26, 2.0, true), 2.2, 60.0, 1.8)
+	for i in 9:
+		var column := _particles(Color(0.86, 0.72, 0.6, 0.95).darkened(0.03 * (i % 3)), 0.34, 5, 5.0 + 0.1 * i)
+		_burst(planet, at + up * 0.14 * i, up, column, 0.32, 40.0, 0.12)
+	_burst(planet, at + up * 0.5, up, _particles(Color(1.0, 0.5, 0.15), 0.4, 14, 3.0, true), 0.9, 35.0, 0.5)
+	# The cap spreads out sideways and keeps a glow underneath.
+	var cap := _particles(Color(0.97, 0.88, 0.78, 1.0), 0.62, 32, 6.0)
+	_burst(planet, at + up * 1.45, up, cap, 0.95, 105.0, 0.7)
+	_burst(planet, at + up * 1.3, up, _particles(Color(1.0, 0.45, 0.12), 0.5, 14, 3.6, true), 0.8, 90.0, 0.6)
+	var skirt := _particles(Color(0.75, 0.64, 0.53, 0.8), 0.4, 26, 4.0)
 	_burst(planet, at + up * 0.08, up, skirt, 2.3, 89.0, 1.7)
 	var embers := smoke()
 	embers.position = Vector3.ZERO
