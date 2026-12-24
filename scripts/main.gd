@@ -3,7 +3,9 @@ extends Node3D
 
 enum State { TITLE, PLAYING, BREACH, PAUSED, OVER }
 
-const TURN_SPEED := 0.0062
+## After you let go the planet rolls on for a moment, but never faster than this (radians per second).
+const MOST_SPIN := 1.8
+const SPIN_BRAKE := 6.5
 const TAP_DISTANCE := 18.0
 const PICK_DISTANCE := 62.0
 const SAVE_EVERY := 10.0
@@ -808,9 +810,9 @@ func _on_drag(event: InputEventScreenDrag) -> void:
 	_fingers[event.index] = event.position
 	_moved += event.relative.length()
 	if _fingers.size() == 1 and _moved > TAP_DISTANCE and _grabbed == null:
-		var amount: Vector2 = event.relative * TURN_SPEED * camera.zoom / ViewCamera.START
+		var amount: Vector2 = event.relative * camera.turn_per_pixel()
 		_turn(amount)
-		_spin = _spin.lerp(event.velocity * TURN_SPEED * camera.zoom / ViewCamera.START, 0.5)
+		_spin = _spin.lerp(event.velocity * camera.turn_per_pixel(), 0.4)
 
 
 func _finger_gap() -> float:
@@ -827,8 +829,8 @@ func _zoom_by(factor: float) -> void:
 
 func _turn(amount: Vector2) -> void:
 	if camera.view == ViewCamera.View.MAP:
-		camera.map_turn.x = clampf(camera.map_turn.x - amount.x * 0.6, -1.3, 1.3)
-		camera.map_turn.y = clampf(camera.map_turn.y + amount.y * 0.6, 0.15, 1.45)
+		camera.map_turn.x = clampf(camera.map_turn.x - amount.x, -1.3, 1.3)
+		camera.map_turn.y = clampf(camera.map_turn.y + amount.y, 0.15, 1.45)
 	elif camera.focus:
 		camera.focus.global_basis = (Basis(Vector3.UP, amount.x) * Basis(Vector3.RIGHT, amount.y)
 			* camera.focus.global_basis).orthonormalized()
@@ -836,8 +838,8 @@ func _turn(amount: Vector2) -> void:
 
 func _turn_with_inertia(delta: float) -> void:
 	if state == State.PLAYING and _fingers.is_empty() and _spin.length() > 0.02:
-		_turn(_spin.limit_length(6.0) * delta)
-	_spin *= exp(-delta * 4.0)
+		_turn(_spin.limit_length(MOST_SPIN) * delta)
+	_spin *= exp(-delta * SPIN_BRAKE)
 
 
 func _tap(at: Vector2) -> void:

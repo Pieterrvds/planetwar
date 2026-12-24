@@ -66,6 +66,16 @@ func _fit_screen() -> void:
 	fov = 60.0 if wide else 36.0
 
 
+## How far the planet turns for every pixel your finger moves. The ground stays almost under your finger, at every zoom.
+func turn_per_pixel() -> float:
+	if view == View.MAP:
+		return 0.003
+	var screen := get_viewport().get_visible_rect().size
+	var across := screen.y if keep_aspect == KEEP_HEIGHT else screen.x
+	var exact := (zoom - Balance.PLANET_RADIUS) * 2.0 * tan(deg_to_rad(fov * 0.5)) / across / Balance.PLANET_RADIUS
+	return maxf(0.0009, exact * 1.3)
+
+
 func _map_goal(planets: Array[Planet]) -> Transform3D:
 	var seen: Array[Vector3] = []
 	for p in planets:
