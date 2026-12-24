@@ -42,7 +42,8 @@ static func button(parent: Node, words: String, size: int, pressed: Callable, ed
 		b.add_theme_color_override(state, TEXT)
 	b.add_theme_color_override("font_disabled_color", Color(DIM, 0.6))
 	style(b, edge, fill)
-	b.pressed.connect(pressed)
+	if pressed.is_valid():
+		b.pressed.connect(pressed)
 	parent.add_child(b)
 	return b
 

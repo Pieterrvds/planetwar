@@ -36,7 +36,7 @@ const COST_GROWTH := 0.16
 ## How long the planets take to collide. Prices and planet strength grow along with it.
 ## peace = minutes to build in silence before the first planet breaks through.
 const LENGTHS := [
-	{"name": "Quick", "minutes": 20.0, "peace": 2.0, "price": 0.4, "hp": 0.22, "bots": 0.85, "text": "20 minutes"},
+	{"name": "Quick", "minutes": 20.0, "peace": 2.0, "price": 0.4, "hp": 0.22, "bots": 0.68, "text": "20 minutes"},
 	{"name": "Standard", "minutes": 60.0, "peace": 4.0, "price": 1.0, "hp": 1.0, "bots": 1.0, "text": "1 hour"},
 	{"name": "Epic", "minutes": 180.0, "peace": 6.0, "price": 2.2, "hp": 7.0, "bots": 1.0, "text": "3 hours"},
 ]
@@ -80,7 +80,7 @@ const RANGE_ACCURACY := Vector2(0.8, 1.4)
 ## Size of a Shield Dome, as an angle on the planet.
 const DOME := 0.55
 ## A destroyed reactor damages everything within this angle.
-const MELTDOWN := 0.42
+const MELTDOWN := 0.5
 const MELTDOWN_DAMAGE := 90.0
 
 ## Part of the price you get back when you dismantle, or pay to rebuild a ruin.

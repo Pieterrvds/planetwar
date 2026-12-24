@@ -143,7 +143,7 @@ func step(delta: float) -> void:
 	if phase != _phase:
 		_phase = phase
 		message.emit("The realities are %s" % String(Balance.PHASES[phase][1]).to_lower()
-			if phase < 3 else "Final hours! The strongest planet will survive", "alarm")
+			if phase < 3 else "The end is near! Only the strongest planet will survive", "alarm")
 	if time_left() <= 0.0 and not over:
 		_collide()
 
