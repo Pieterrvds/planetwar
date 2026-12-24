@@ -47,8 +47,16 @@ var _dirty := false
 var _harbours: Array[Vector3] = []
 var _harbours_known := false
 var _moons: Array[MeshInstance3D] = []
+var _flocks: Array[MultiMeshInstance3D] = []
 var _time := randf() * 100.0
 var _upload_wait := 0.0
+## Rivers run from the mountains to the sea, roads connect the buildings. Both are lists of directions.
+var _rivers: Array[PackedVector3Array] = []
+var _roads: Array[PackedVector3Array] = []
+var _river_mesh := MeshInstance3D.new()
+var _road_mesh := MeshInstance3D.new()
+## Where buildings stand: [direction, radius]. Rivers and roads stop there.
+var _pads: Array[Array] = []
 
 
 func generate(world_seed: int, look: Dictionary) -> void:
@@ -88,6 +96,7 @@ func generate(world_seed: int, look: Dictionary) -> void:
 		_plain_colors[i] = _base_color(_dirs[i])
 		_shape_point(i, [])
 	_smooth_normals()
+	_find_rivers()
 	add_child(_ground)
 	_upload()
 	_add_sea_and_sky()
@@ -99,6 +108,10 @@ func _process(delta: float) -> void:
 	for i in _moons.size():
 		var a := _time * (0.09 - 0.03 * i) + i * 2.4
 		_moons[i].position = Vector3(cos(a), 0.35 * sin(a * 1.0 + i), sin(a)) * (4.7 + 0.7 * i)
+	for i in _flocks.size():
+		# Straight ahead, with a slow turn now and then.
+		_flocks[i].rotate_object_local(Vector3.RIGHT, -delta * 0.05)
+		_flocks[i].rotate_object_local(Vector3.UP, delta * 0.12 * sin(_time * 0.21 + i * 2.0))
 	_upload_wait -= delta
 	if _dirty and _upload_wait <= 0.0:
 		_upload()
@@ -421,6 +434,7 @@ func _upload() -> void:
 	_dirty = false
 	_upload_wait = upload_pause
 	_reshape_wounds()
+	_draw_paths()
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = _verts
@@ -431,7 +445,7 @@ func _upload() -> void:
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	if _ground.material_override == null:
 		var mat := _shader(preload("res://shaders/ground.gdshader"))
-		for key: String in ["air", "vein", "veins", "plates"]:
+		for key: String in ["air", "rock", "vein", "veins", "plates", "dunes", "ice", "glitter", "lava", "strata"]:
 			mat.set_shader_parameter(key, palette[key])
 		_ground.material_override = mat
 	_ground.mesh = m
@@ -460,7 +474,18 @@ func _add_sea_and_sky() -> void:
 	var sea := _shader(preload("res://shaders/sea.gdshader"))
 	sea.set_shader_parameter("tint", palette.sea)
 	sea.set_shader_parameter("lava", palette.lava)
-	_ball(Balance.PLANET_RADIUS + 0.004, MeshInstance3D.new(), sea)
+	sea.set_shader_parameter("shore", palette.shore)
+	_add_sea(sea)
+	for node: MeshInstance3D in [_river_mesh, _road_mesh]:
+		var mat := _shader(preload("res://shaders/path.gdshader"))
+		var river := node == _river_mesh
+		mat.set_shader_parameter("tint", palette.sea if river else palette.road)
+		mat.set_shader_parameter("water", 1.0 if river else 0.0)
+		mat.set_shader_parameter("glow", palette.lava if river else 0.0)
+		mat.render_priority = -2 if river else -1
+		node.material_override = mat
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(node)
 	var clouds := _shader(preload("res://shaders/clouds.gdshader"))
 	clouds.set_shader_parameter("tint", palette.cloud)
 	clouds.set_shader_parameter("amount", palette.clouds)
@@ -471,8 +496,220 @@ func _add_sea_and_sky() -> void:
 	air.set_shader_parameter("tint", palette.air)
 	_ball(Balance.PLANET_RADIUS * 1.13, MeshInstance3D.new(), air)
 	_add_rings()
+	_add_birds()
 	for look: Array in palette.moons:
 		_add_moon(look[0], look[1])
+
+
+## The sea follows the coast: every point knows how deep it is there. Inland it is left out.
+func _add_sea(mat: ShaderMaterial) -> void:
+	var depths := PackedFloat32Array()
+	depths.resize(_dirs.size())
+	for i in _dirs.size():
+		depths[i] = (_sea - _land.get_noise_3dv(_dirs[i])) / 0.2
+	var places := PackedInt32Array()
+	places.resize(_dirs.size())
+	places.fill(-1)
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var faces := PackedInt32Array()
+	for f in range(0, _faces.size(), 3):
+		if maxf(depths[_faces[f]], maxf(depths[_faces[f + 1]], depths[_faces[f + 2]])) < -0.12:
+			continue
+		for corner in 3:
+			var i := _faces[f + corner]
+			if places[i] < 0:
+				places[i] = verts.size()
+				verts.append(_dirs[i] * (Balance.PLANET_RADIUS + 0.004))
+				normals.append(_dirs[i])
+				colors.append(Color(clampf(depths[i], 0.0, 1.0), 0, 0))
+			faces.append(places[i])
+	# Craters inland can still fill up with water, so a simple ball stays below.
+	_ball(Balance.PLANET_RADIUS - 0.002, MeshInstance3D.new(), mat)
+	if verts.is_empty():
+		return
+	var node := MeshInstance3D.new()
+	node.mesh = _surface(verts, normals, colors, PackedVector2Array(), faces)
+	node.material_override = mat
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+
+
+static func _surface(verts: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, uvs: PackedVector2Array, faces: PackedInt32Array) -> ArrayMesh:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	if not uvs.is_empty():
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = faces
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return m
+
+
+# --- Rivers and roads ---
+
+## A random point on the ground, exactly as it is drawn.
+func random_spot() -> Vector3:
+	var f := randi_range(0, _faces.size() / 3 - 1) * 3
+	var a := randf()
+	var b := randf()
+	if a + b > 1.0:
+		a = 1.0 - a
+		b = 1.0 - b
+	var from := _verts[_faces[f]]
+	return from + (_verts[_faces[f + 1]] - from) * a + (_verts[_faces[f + 2]] - from) * b
+
+
+## Height of the ground as it is drawn. Smoother than surface_radius(), which knows every bump.
+func drawn_radius(dir: Vector3) -> float:
+	var best := -1
+	var closest := -1.0
+	var cell := Vector3i((dir * CELLS).floor())
+	for x in range(cell.x - 1, cell.x + 2):
+		for y in range(cell.y - 1, cell.y + 2):
+			for z in range(cell.z - 1, cell.z + 2):
+				for i: int in _cells.get(Vector3i(x, y, z), []):
+					var d := _dirs[i].dot(dir)
+					if d > closest:
+						closest = d
+						best = i
+	if best < 0:
+		return surface_radius(dir)
+	for f: int in _around[best]:
+		var hit: Variant = Geometry3D.ray_intersects_triangle(Vector3.ZERO, dir, _verts[_faces[f]], _verts[_faces[f + 1]], _verts[_faces[f + 2]])
+		if hit != null:
+			return (hit as Vector3).length()
+	return _verts[best].length()
+
+
+## Every river starts high up and always looks for the lowest way down.
+func _find_rivers() -> void:
+	var sources: Array[Vector3] = []
+	for dir in _spread(260):
+		var n := _land.get_noise_3dv(dir) - _sea
+		if n > 0.17 and absf(dir.y) < 0.9:
+			sources.append(dir)
+	sources.sort_custom(func(a: Vector3, b: Vector3) -> bool: return _land.get_noise_3dv(a) > _land.get_noise_3dv(b))
+	for start in sources:
+		if _rivers.size() >= int(palette.rivers):
+			return
+		if near_river(start, 0.34):
+			continue
+		var course := _run_down(start)
+		if course.size() >= 9:
+			_rivers.append(course)
+
+
+func _run_down(start: Vector3) -> PackedVector3Array:
+	var course := PackedVector3Array([start])
+	var at := start
+	var way := Vector3.ZERO
+	for step in 60:
+		var side := at.cross(Vector3.RIGHT if absf(at.x) < 0.9 else Vector3.UP).normalized()
+		var best := Vector3.ZERO
+		var lowest := INF
+		for i in 12:
+			var to := side.rotated(at, TAU * i / 12.0)
+			if way != Vector3.ZERO and to.dot(way) < 0.25:
+				continue
+			# Look ahead, and swing a little from side to side.
+			var n := _land.get_noise_3dv((at + to * 0.11).normalized()) + 0.6 * _land.get_noise_3dv((at + to * 0.05).normalized())
+			n += 0.035 * _wild.get_noise_3dv((at + to * 0.06) * 3.0)
+			if n < lowest:
+				lowest = n
+				best = to
+		way = best if way == Vector3.ZERO else (way * 0.55 + best).normalized()
+		at = (at + way * 0.032).normalized()
+		course.append(at)
+		if _land.get_noise_3dv(at) - _sea < -0.012:
+			return course
+		if near_river(at, 0.03):
+			return course
+	return PackedVector3Array()
+
+
+func near_river(dir: Vector3, reach: float) -> bool:
+	var limit := cos(reach)
+	for river in _rivers:
+		for p in river:
+			if p.dot(dir) > limit:
+				return true
+	return false
+
+
+## `ends` has pairs of directions to connect, `pads` the ground under the buildings.
+func set_roads(ends: Array[Array], pads: Array[Array]) -> void:
+	if blind:
+		return
+	_pads = pads
+	_roads.clear()
+	for pair in ends:
+		var from: Vector3 = pair[0]
+		var to: Vector3 = pair[1]
+		var steps := maxi(3, int(from.angle_to(to) / 0.035))
+		var side := from.cross(to).normalized()
+		var road := PackedVector3Array()
+		var dry := true
+		# A gentle curve looks better than a straight line.
+		var bend := 0.16 * from.angle_to(to) * signf(_wild.get_noise_3dv(from + to))
+		for i in steps + 1:
+			var t := float(i) / steps
+			var p := (from.slerp(to, t) + side * bend * sin(t * PI)).normalized()
+			road.append(p)
+			dry = dry and is_land(p)
+		if dry:
+			_roads.append(road)
+	_dirty = true
+
+
+func _draw_paths() -> void:
+	if palette.rivers > 0:
+		_river_mesh.mesh = _ribbons(_rivers, 0.009, 0.021)
+	_road_mesh.mesh = _ribbons(_roads, 0.0105, 0.0105)
+
+
+func _ribbons(lines: Array[PackedVector3Array], narrow: float, wide: float) -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var faces := PackedInt32Array()
+	for line in lines:
+		var last := line.size() - 1
+		var along := 0.0
+		for i in last + 1:
+			var p := line[i]
+			var side := (line[mini(i + 1, last)] - line[maxi(i - 1, 0)]).cross(p).normalized()
+			var half := lerpf(narrow, wide, float(i) / last)
+			var clear := 0.0 if _broken(p) else 1.0
+			if narrow != wide and i == 0:
+				clear = 0.0
+			for s: int in [-1, 0, 1]:
+				var q := (p + side * half * s).normalized()
+				verts.append(q * maxf(drawn_radius(q), Balance.PLANET_RADIUS + 0.004))
+				normals.append(p)
+				colors.append(Color(1, 1, 1, clear))
+				uvs.append(Vector2(s, along))
+			if i < last:
+				var v := verts.size() - 3
+				faces.append_array([v, v + 3, v + 1, v + 1, v + 3, v + 4, v + 1, v + 4, v + 2, v + 2, v + 4, v + 5])
+				along += p.angle_to(line[i + 1]) * 4.0
+	return null if verts.is_empty() else _surface(verts, normals, colors, uvs, faces)
+
+
+## Under a building or blown away by a crater.
+func _broken(dir: Vector3) -> bool:
+	for pad in _pads:
+		if dir.angle_to(pad[0]) < pad[1] * 0.8:
+			return true
+	for c: Array in craters:
+		if dir.dot(c[0]) > cos(c[1] * 1.15):
+			return true
+	return false
 
 
 func _add_rings() -> void:
@@ -493,6 +730,43 @@ func _add_rings() -> void:
 	add_child(node)
 
 
+## A few flocks that circle around the planet.
+func _add_birds() -> void:
+	if palette.birds.a <= 0.0:
+		return
+	var k := ModelKit.new()
+	for side: int in [-1, 1]:
+		k.tri(Vector3(0, 0, -0.012), Vector3(0, 0, 0.014), Vector3(0.042 * side, 0, 0.012), Color.WHITE, Vector3.DOWN)
+	k.tri(Vector3(0, 0.002, -0.026), Vector3(0.005, 0, 0.02), Vector3(-0.005, 0, 0.02), Color.WHITE, Vector3.DOWN)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/bird.gdshader")
+	mat.set_shader_parameter("tint", palette.birds)
+	var bird := k.mesh()
+	bird.surface_set_material(0, mat)
+	for flock in 4:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = bird
+		mm.instance_count = 7
+		for i in 7:
+			# They fly in a V.
+			var row := (i + 1) / 2
+			var side := 1.0 if i % 2 == 0 else -1.0
+			mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * randf_range(0.85, 1.15)),
+				Vector3(row * 0.06 * side + randf_range(-0.01, 0.01), Balance.PLANET_RADIUS + 0.42 + 0.05 * flock + randf_range(-0.015, 0.015), row * 0.055)))
+		var node := MultiMeshInstance3D.new()
+		node.multimesh = mm
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.basis = Basis(Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5).normalized(), randf() * TAU)
+		add_child(node)
+		_flocks.append(node)
+
+
+func show_life(on: bool) -> void:
+	for flock in _flocks:
+		flock.visible = on
+
+
 func _add_moon(color: Color, size: float) -> void:
 	var moon := MeshInstance3D.new()
 	var ball := SphereMesh.new()
@@ -500,10 +774,8 @@ func _add_moon(color: Color, size: float) -> void:
 	ball.height = size * 2.0
 	ball.radial_segments = 24
 	ball.rings = 12
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color.lightened(0.15)
-	mat.albedo_texture = preload("res://textures/noise.png")
-	mat.roughness = 1.0
+	var mat := _shader(preload("res://shaders/moon.gdshader"))
+	mat.set_shader_parameter("tint", color)
 	moon.mesh = ball
 	moon.material_override = mat
 	moon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

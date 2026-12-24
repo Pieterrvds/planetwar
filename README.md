@@ -28,6 +28,8 @@ the strongest survives.
 Buildings need ground. A Wind Turbine or a small Cannon fits almost anywhere, a Reactor covers as much as
 three Habitats, and great cannons, lasers, towers and solar fields grow with their first upgrade path.
 A planet holds up to 54 buildings on almost 200 spots, so no two worlds look the same.
+Rivers run from the mountains to the sea and roads grow between your buildings. Zoom in to see what your
+people are wearing.
 
 A match takes 20 minutes, 1 hour or 3 hours. It is saved on your device all the time, so you can stop and
 continue tomorrow.

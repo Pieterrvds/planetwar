@@ -10,6 +10,7 @@ extends RefCounted
 
 const BASE := {
 	"caps": 0.0, "lava": 0.0, "water": 0.0, "size": 1.0, "peaks": 1.0, "clouds": 0.6, "cloud": Color(1, 1, 1),
+	"dunes": 0.0, "ice": 0.0, "glitter": 0.0, "strata": 1.0, "rivers": 7, "road": Color("b59a72"), "birds": Color(0, 0, 0, 0),
 	"veins": 0.0, "vein": Color.BLACK, "plates": 0.0, "lightning": 0.0,
 	"trees": 1.0, "tree_size": 1.0, "rings": [], "moons": [],
 	"wall": Color("f2efe6"), "wall2": Color("b9c4cd"), "dark": Color("4a5561"), "steel": Color("a3b0bb"),
@@ -27,6 +28,7 @@ const BASE := {
 static var ALL: Array[Dictionary] = [
 	_make({
 		"name": "Terra", "accent": Color("5cc8ff"),
+		"birds": Color("f4f6f8"),
 		"shore": Color("dcc698"), "low": Color("83a84f"), "wild": Color("4c8542"),
 		"rock": Color("a8947c"), "snow": Color("e6edf3"), "scorch": Color("40342c"),
 		"sea": Color("11608f"), "caps": 1.0, "clouds": 0.75, "air": Color("5aa9ff"),
@@ -37,6 +39,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Ember", "accent": Color("ff7a45"),
+		"road": Color("4a3a36"), "rivers": 9,
 		"shore": Color("8a5c48"), "low": Color("a8654c"), "wild": Color("8f4a3c"),
 		"rock": Color("6e5552"), "snow": Color("d8b8a4"), "scorch": Color("2c2222"),
 		"sea": Color("ff6a1c"), "lava": 1.0, "veins": 0.8, "vein": Color("ff5a14"),
@@ -52,6 +55,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Frost", "accent": Color("a9e6e0"),
+		"ice": 1.0, "strata": 0.6, "rivers": 5, "road": Color("8fa9b8"),
 		"shore": Color("c2dbe4"), "low": Color("cfe6ee"), "wild": Color("a3cbdc"),
 		"rock": Color("8a9fb4"), "snow": Color("e8f1f7"), "scorch": Color("3c4854"),
 		"sea": Color("13707f"), "caps": 1.6, "moons": [[Color("cfe4ee"), 0.42]],
@@ -67,6 +71,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Verdis", "accent": Color("8be04e"),
+		"rivers": 9, "road": Color("9a7a4e"), "birds": Color("ff5a3a"),
 		"shore": Color("b7c06a"), "low": Color("4fae3c"), "wild": Color("1f7d3a"),
 		"rock": Color("6f7f52"), "snow": Color("b6d97a"), "scorch": Color("33301f"),
 		"sea": Color("0f7d63"), "clouds": 0.7, "cloud": Color(0.93, 1.0, 0.9), "air": Color("a6f27a"), "size": 0.85,
@@ -80,6 +85,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Zahara", "accent": Color("ffcf5a"),
+		"dunes": 1.0, "rivers": 3, "road": Color("8f6238"),
 		"shore": Color("f0d9a0"), "low": Color("e3b566"), "wild": Color("cf8f45"),
 		"rock": Color("b0683c"), "snow": Color("f3d7a8"), "scorch": Color("4d3322"),
 		"sea": Color("1f9c9a"), "water": -0.13, "peaks": 1.25, "clouds": 0.25, "cloud": Color(1.0, 0.92, 0.78),
@@ -94,6 +100,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Thalassa", "accent": Color("35e0d0"),
+		"rivers": 6, "road": Color("e8d3a0"), "birds": Color("ffffff"),
 		"shore": Color("f6e7bf"), "low": Color("7ccf72"), "wild": Color("3fa86a"),
 		"rock": Color("d9a08c"), "snow": Color("fff3dc"), "scorch": Color("4a4038"),
 		"sea": Color("0a93b8"), "water": 0.075, "size": 1.35, "peaks": 0.7, "clouds": 0.55, "air": Color("6ff0ff"),
@@ -108,6 +115,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Toxis", "accent": Color("b6ff2e"),
+		"rivers": 8, "road": Color("4a3a52"),
 		"shore": Color("8f7a9a"), "low": Color("7a5a8c"), "wild": Color("5d3f78"),
 		"rock": Color("6b6470"), "snow": Color("cdb6d8"), "scorch": Color("2a2430"),
 		"sea": Color("8fe01e"), "lava": 0.75, "veins": 0.35, "vein": Color("a6ff2e"),
@@ -123,6 +131,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Prisma", "accent": Color("ff8af0"),
+		"glitter": 1.0, "rivers": 5, "road": Color("6a4fa0"),
 		"shore": Color("e6c8ee"), "low": Color("c79be0"), "wild": Color("9a78d6"),
 		"rock": Color("7a70b8"), "snow": Color("fbe6ff"), "scorch": Color("3a2f52"),
 		"sea": Color("3d56d8"), "peaks": 1.3, "veins": 0.5, "vein": Color("ff7af0"),
@@ -138,6 +147,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Umbra", "accent": Color("9a7bff"),
+		"glitter": 0.35, "rivers": 8, "road": Color("7a86c8"),
 		"shore": Color("4b4a72"), "low": Color("3d4270"), "wild": Color("2c3560"),
 		"rock": Color("5a5f86"), "snow": Color("8f9ad0"), "scorch": Color("14121f"),
 		"sea": Color("18d0e8"), "lava": 0.85, "veins": 1.0, "vein": Color("2ee8ff"),
@@ -154,6 +164,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Ferrum", "accent": Color("ff9d4a"),
+		"rivers": 0, "strata": 0.3, "road": Color("3f4348"),
 		"shore": Color("8d8a86"), "low": Color("a77b56"), "wild": Color("7d8690"),
 		"rock": Color("6c7178"), "snow": Color("c9ced2"), "scorch": Color("26262a"),
 		"sea": Color("26303c"), "peaks": 0.6, "plates": 1.0, "veins": 0.3, "vein": Color("ff8a2e"),
@@ -170,6 +181,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Sakura", "accent": Color("ff9ec4"),
+		"rivers": 7, "road": Color("cdb49a"), "birds": Color("fff4f8"),
 		"shore": Color("f2e2c8"), "low": Color("9ccf86"), "wild": Color("e79abb"),
 		"rock": Color("9c97a0"), "snow": Color("fff0f5"), "scorch": Color("453338"),
 		"sea": Color("2f8fae"), "clouds": 0.7, "cloud": Color(1.0, 0.95, 0.97), "air": Color("ffc0d8"),
@@ -185,6 +197,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Tempest", "accent": Color("7fb0ff"),
+		"rivers": 9, "road": Color("6a6258"), "birds": Color("3a4450"),
 		"shore": Color("8f9a9c"), "low": Color("5f8a80"), "wild": Color("456f78"),
 		"rock": Color("6a7684"), "snow": Color("d6e0ea"), "scorch": Color("2b3036"),
 		"sea": Color("1d4676"), "peaks": 1.35, "caps": 0.6, "clouds": 1.0, "cloud": Color(0.7, 0.77, 0.88),
@@ -200,6 +213,7 @@ static var ALL: Array[Dictionary] = [
 	}),
 	_make({
 		"name": "Ossia", "accent": Color("ff5a6a"),
+		"dunes": 0.45, "rivers": 6, "road": Color("8a7a66"),
 		"shore": Color("d9cbb0"), "low": Color("cfc0a4"), "wild": Color("a89a84"),
 		"rock": Color("857a6e"), "snow": Color("f4ecda"), "scorch": Color("3a2626"),
 		"sea": Color("a3162a"), "lava": 0.25, "peaks": 1.2, "clouds": 0.35, "cloud": Color(0.95, 0.8, 0.76),

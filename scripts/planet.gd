@@ -60,8 +60,9 @@ var auto_fire := true
 var _slot_used: Array[Building] = []
 ## How big a building may be on each spot, kept until something changes.
 var _space := PackedFloat32Array()
-var _trees: MultiMeshInstance3D
-var _tree_dirs := PackedVector3Array()
+## Trees, small plants and stones: {node, dirs, small}. The small ones only show from close by.
+var _plants: Array[Dictionary] = []
+var _roads_due := false
 var _detail := true
 var _lazy := 0.0
 var _lazy_steps := 0
@@ -145,6 +146,8 @@ func _tick_people(delta: float) -> void:
 
 ## Hides the small things when the planet is seen from far away.
 var _people_shadows := true
+## Very close by, people get their finest models.
+var people_fine := false
 
 
 func set_detail(on: bool) -> void:
@@ -156,8 +159,9 @@ func set_detail(on: bool) -> void:
 	terrain.cast_shadows(on)
 	for b in buildings:
 		b.cast_shadows(on)
-	if _trees:
-		_trees.visible = on
+	for plant in _plants:
+		plant.node.visible = on and (not plant.small or _people_shadows)
+	terrain.show_life(on)
 	for p in people:
 		p.visible = on
 	for h in handymen:
@@ -179,8 +183,11 @@ func show_people_shadows(on: bool) -> void:
 	_people_shadows = on
 	for who: Person in people + handymen:
 		who.shadow(on)
-	if _trees:
-		_trees.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for plant in _plants:
+		if plant.small:
+			plant.node.visible = on and _detail
+		else:
+			plant.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 # --- Economy ---
@@ -395,6 +402,7 @@ func _settle_ground(b: Building) -> void:
 	terrain.level(b.dir, b.room())
 	_fell_trees(b.dir, b.room() / 1.3 + 0.015)
 	b.position = b.dir * terrain.surface_radius(b.dir)
+	_plan_roads()
 
 
 func _build_site(site: Building, delta: float) -> void:
@@ -452,6 +460,7 @@ func _remove_building(b: Building) -> void:
 	if b.slot >= 0:
 		_slot_used[b.slot] = null
 		_space.clear()
+		_plan_roads()
 	b.queue_free()
 	recount()
 
@@ -813,10 +822,12 @@ func _scar(dir: Vector3, size: float, whole := false) -> void:
 
 
 func _fell_trees(dir: Vector3, size: float) -> void:
-	if _trees:
-		for i in _tree_dirs.size():
-			if _tree_dirs[i].angle_to(dir) < size * 1.3:
-				_trees.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3.ZERO))
+	var limit := cos(minf(size * 1.3, PI))
+	for plant in _plants:
+		var dirs: PackedVector3Array = plant.dirs
+		for i in dirs.size():
+			if dirs[i].dot(dir) > limit:
+				plant.node.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3.ZERO))
 
 
 # --- People ---
@@ -830,8 +841,10 @@ func _match_people() -> void:
 		var p := Person.new()
 		p.visible = _detail
 		add_child(p)
-		p.setup(self, beside(origin, random_dir()), _looks(people.size() % 12))
-		p.role = _role(people.size() % 12)
+		var number := people.size() % 16
+		# Some of them are children, the others are not all equally tall.
+		p.setup(self, beside(origin, random_dir()), _looks(number), 0.7 if number in [3, 13] else 0.94 + 0.03 * (number % 5))
+		p.role = _role(number)
 		people.append(p)
 	while people.size() > wanted:
 		var gone: Person = people.pop_back()
@@ -850,12 +863,12 @@ func _looks(number: int) -> Callable:
 	var skin: Color = palette.skin
 	# People do not all look the same.
 	skin = [skin, skin.darkened(0.32), skin.lightened(0.18), skin.darkened(0.22)][number * 7 % 4]
-	return func(pose: Models.Pose) -> ArrayMesh: return Models.person(suit, skin, _role(number), number * 3 + 1, pose)
+	return func(fine: bool) -> ArrayMesh: return Models.person(suit, skin, _role(number), number * 3 + 1, fine)
 
 
 func _handyman_looks() -> Callable:
 	var skin: Color = palette.skin
-	return Callable() if PlanetTerrain.blind else func(pose: Models.Pose) -> ArrayMesh: return Models.handyman(skin, pose)
+	return Callable() if PlanetTerrain.blind else func(fine: bool) -> ArrayMesh: return Models.handyman(skin, fine)
 
 
 ## A spot at the edge of a building, on the side of `from`.
@@ -891,26 +904,72 @@ func _is_clear(dir: Vector3) -> bool:
 # --- Looks ---
 
 func _plant_trees() -> void:
-	_trees = MultiMeshInstance3D.new()
+	var many := mini(900, int(620 * float(palette.trees)))
+	var size: float = palette.tree_size
+	_scatter(PlantModels.tree(reality), int(many * 0.72), Vector2(0.5, 1.1) * size, true, false)
+	_scatter(PlantModels.other(reality, 0), int(many * 0.28), Vector2(0.55, 1.1) * size, true, false)
+	_scatter(PlantModels.other(reality, 3), 130, Vector2(0.5, 1.9), false, false)
+	_scatter(PlantModels.other(reality, 1), int(900 * minf(1.2, palette.trees)), Vector2(0.7, 1.5), false, true)
+	_scatter(PlantModels.other(reality, 2), 300, Vector2(0.7, 1.4), false, true)
+
+
+## Spreads copies of one model over the land. `woods` keeps to the wild parts and away from rivers.
+func _scatter(model: ArrayMesh, amount: int, size: Vector2, woods: bool, small: bool) -> void:
+	var places: Array[Transform3D] = []
+	var dirs := PackedVector3Array()
+	for attempt in amount * 7:
+		if dirs.size() >= amount:
+			break
+		var spot := terrain.random_spot()
+		var high := spot.length() - Balance.PLANET_RADIUS
+		if high < 0.022 or high > (0.2 if woods or small else 0.4):
+			continue
+		var dir := spot.normalized()
+		if woods and (not terrain.is_wild(dir) or terrain.near_river(dir, 0.03)):
+			continue
+		dirs.append(dir)
+		places.append(Transform3D((upright(dir) * Basis(Vector3.UP, randf() * TAU)).scaled(Vector3.ONE * randf_range(size.x, size.y)), spot))
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = Models.tree(reality)
-	for attempt in 4200:
-		if _tree_dirs.size() >= mini(900, int(620 * float(palette.trees))):
-			break
-		var dir := random_dir()
-		if not terrain.is_land(dir) or not terrain.is_wild(dir):
-			continue
-		if terrain.surface_radius(dir) < Balance.PLANET_RADIUS + 0.22:
-			_tree_dirs.append(dir)
-	mm.instance_count = _tree_dirs.size()
-	for i in _tree_dirs.size():
-		var dir := _tree_dirs[i]
-		mm.set_instance_transform(i, Transform3D(
-			(upright(dir) * Basis(Vector3.UP, randf() * TAU)).scaled(Vector3.ONE * randf_range(0.5, 1.05) * float(palette.tree_size)),
-			dir * terrain.surface_radius(dir)))
-	_trees.multimesh = mm
-	add_child(_trees)
+	mm.use_colors = true
+	mm.mesh = model
+	mm.instance_count = places.size()
+	for i in places.size():
+		mm.set_instance_transform(i, places[i])
+		# No two plants have quite the same colour.
+		var warm := randf_range(-0.09, 0.09)
+		var light := randf_range(0.82, 1.06)
+		mm.set_instance_color(i, Color(light * (1.0 + warm), light, light * (1.0 - warm)))
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = mm
+	if small:
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+	_plants.append({"node": node, "dirs": dirs, "small": small})
+
+
+## Every building gets a road to the closest one that was there before it.
+func _plan_roads() -> void:
+	if _roads_due or PlanetTerrain.blind:
+		return
+	_roads_due = true
+	(func() -> void:
+		_roads_due = false
+		var ends: Array[Array] = []
+		var pads: Array[Array] = []
+		var known: Array[Building] = []
+		for b in buildings:
+			if b.slot < 0:
+				continue
+			var near: Building = null
+			for o in known:
+				if near == null or o.dir.dot(b.dir) > near.dir.dot(b.dir):
+					near = o
+			if near != null and near.dir.angle_to(b.dir) < 0.75:
+				ends.append([near.dir, b.dir])
+			known.append(b)
+			pads.append([b.dir, b.room()])
+		terrain.set_roads(ends, pads)).call_deferred()
 
 
 func nearest_slot(dir: Vector3) -> int:

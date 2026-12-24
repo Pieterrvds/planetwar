@@ -11,10 +11,12 @@ var at_work := false
 var role := Models.Role.CIVILIAN
 
 var _planet: Planet
-## Gives the mesh for a Models.Pose. Made the first time it is needed.
-var _pose: Callable
-var _shown := -1
-var _known := {}
+## How much this person walks, works and panics right now. The shader moves the arms and legs.
+var _act := Vector4.ZERO
+var _size := SIZE
+## Gives the mesh, fine or simple. Made the first time it is needed.
+var _looks: Callable
+var _fine := false
 
 static var _next_make := 0
 var _target: Vector3
@@ -27,12 +29,15 @@ var _ground := 0.0
 var _ground_timer := 0.0
 
 
-func setup(planet: Planet, start: Vector3, pose: Callable) -> void:
+func setup(planet: Planet, start: Vector3, looks: Callable, size := 1.0) -> void:
 	_planet = planet
 	dir = start
 	_target = start
-	_pose = pose
-	_strike(Models.Pose.STAND)
+	_size = SIZE * size
+	_act.x = _clock
+	_looks = looks
+	if looks.is_valid():
+		mesh = looks.call(false)
 	shadow(planet.has_people_shadows())
 	_ground = planet.terrain.surface_radius(dir)
 	_place(0.0)
@@ -74,31 +79,27 @@ func tick(delta: float) -> void:
 	if _ground_timer <= 0.0:
 		_ground_timer = 0.2
 		_ground = _planet.terrain.surface_radius(dir)
-	var hop := 0.0
-	if moving:
-		hop = absf(sin(_clock * (15.0 if _panic > 0.0 else 8.0))) * 0.01
-	elif at_work:
-		hop = absf(sin(_clock * 9.0)) * 0.015
-	_place(hop)
-	if moving:
-		_strike(int(_clock * (14.0 if _panic > 0.0 else 8.0)) % 4)
-	elif at_work:
-		_strike(Models.Pose.WORK if int(_clock * 4.0) % 2 == 0 else Models.Pose.STAND)
-	else:
-		_strike(Models.Pose.STAND)
+	if _fine != _planet.people_fine and _looks.is_valid() and Engine.get_process_frames() >= _next_make:
+		# Making a mesh takes a moment, so only one person at a time gets a new one.
+		_fine = not _fine
+		_next_make = Engine.get_process_frames() + 2
+		mesh = _looks.call(_fine)
+	_place(absf(sin(_clock * 14.0)) * 0.012 if _panic > 0.0 else 0.0)
+	_move(delta, moving)
 
 
-func _strike(pose: int) -> void:
-	if pose == _shown or not _pose.is_valid():
-		return
-	# Making a mesh takes a moment, so only one person at a time gets a new one.
-	var frame := Engine.get_process_frames()
-	if _shown < 0 or _known.has(pose) or frame >= _next_make:
-		if not _known.has(pose) and _shown >= 0:
-			_next_make = frame + 3
-		_known[pose] = true
-		_shown = pose
-		mesh = _pose.call(pose)
+## Steps follow the speed, so feet do not slide over the ground.
+func _move(delta: float, moving: bool) -> void:
+	var pace := 0.0
+	if moving:
+		pace = 21.0 if _panic > 0.0 else (15.0 if site != null else 9.5)
+	elif at_work:
+		pace = 8.0
+	_act.x = fmod(_act.x + pace * delta, TAU * 100.0)
+	_act.y = move_toward(_act.y, 1.0 if moving else 0.0, delta * 5.0)
+	_act.z = move_toward(_act.z, 1.0 if at_work else 0.0, delta * 4.0)
+	_act.w = move_toward(_act.w, 1.0 if _panic > 0.0 else 0.0, delta * 7.0)
+	set_instance_shader_parameter("act", _act)
 
 
 func _next_stroll() -> Vector3:
@@ -111,6 +112,6 @@ func _place(hop: float) -> void:
 	var forward := _heading - dir * _heading.dot(dir)
 	if forward.length_squared() > 0.1:
 		forward = forward.normalized()
-		basis = Basis(dir.cross(-forward), dir, -forward).orthonormalized().scaled(Vector3.ONE * SIZE)
+		basis = Basis(dir.cross(-forward), dir, -forward).orthonormalized().scaled(Vector3.ONE * _size)
 	else:
-		basis = Planet.upright(dir).scaled(Vector3.ONE * SIZE)
+		basis = Planet.upright(dir).scaled(Vector3.ONE * _size)

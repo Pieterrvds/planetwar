@@ -5,6 +5,13 @@ extends RefCounted
 
 static var _material: ShaderMaterial
 static var _ruin_material: ShaderMaterial
+static var _person_material: ShaderMaterial
+
+## Body part for the models of people, see person.gdshader.
+enum Part { BODY, LEFT_LEG, RIGHT_LEG, LEFT_ARM, RIGHT_ARM, CLOTH, HEAD }
+
+## Leaves out what you cannot see from a distance and uses fewer sides.
+var coarse := false
 
 var glow := 0.0
 var metal := 0.0
@@ -13,6 +20,9 @@ var _verts := PackedVector3Array()
 var _normals := PackedVector3Array()
 var _colors := PackedColorArray()
 var _uvs := PackedVector2Array()
+var _part := Vector2.ZERO
+var _parts := PackedVector2Array()
+var _moves := false
 
 
 static func material() -> ShaderMaterial:
@@ -28,6 +38,14 @@ static func ruin_material() -> ShaderMaterial:
 		_ruin_material = material().duplicate()
 		_ruin_material.set_shader_parameter("burnt", 1.0)
 	return _ruin_material
+
+
+static func person_material() -> ShaderMaterial:
+	if _person_material == null:
+		_person_material = ShaderMaterial.new()
+		_person_material.shader = preload("res://shaders/person.gdshader")
+		_person_material.set_shader_parameter("noise", preload("res://textures/noise.png"))
+	return _person_material
 
 
 static func light_material(color: Color, energy := 1.0) -> StandardMaterial3D:
@@ -46,11 +64,20 @@ func look(new_metal := 0.0, new_glow := 0.0) -> ModelKit:
 	return self
 
 
+## What follows belongs to this part of a body. `held` = moves along with the hand.
+func on(part: Part, held := false) -> ModelKit:
+	_part = Vector2(part, 1.0 if held else 0.0)
+	_moves = true
+	return self
+
+
 func _corner(v: Vector3, n: Vector3, c: Color) -> void:
 	_verts.append(v)
 	_normals.append(n)
 	_colors.append(c)
 	_uvs.append(Vector2(glow, metal))
+	if _moves:
+		_parts.append(_part)
 
 
 ## Adds a triangle that faces away from `inside`. Give normals for a rounded look.
@@ -125,6 +152,10 @@ func bead(center: Vector3, radius: float, color: Color, squash := 1.0) -> ModelK
 ## A smooth, bent tube through `points` with a radius at each of them. Rounded at both ends.
 ## `flat` makes it thinner from front to back. Give one colour, or one for every point.
 func tube(points: Array, radii: Array, colors: Array, sides := 7, flat := 1.0, xf := Transform3D.IDENTITY) -> ModelKit:
+	if coarse:
+		if radii.max() < 0.0024:
+			return self
+		sides = maxi(4, roundi(sides * 0.55))
 	var rings: Array[Array] = []
 	var last := points.size() - 1
 	var wide := func(i: int) -> float: return radii[mini(i, radii.size() - 1)]
@@ -143,9 +174,9 @@ func tube(points: Array, radii: Array, colors: Array, sides := 7, flat := 1.0, x
 		# Short, wide tubes such as a brim or a belt stay flat at the ends.
 		var cap := minf(radius * minf(1.0, flat), points[i].distance_to(points[1 if i == 0 else i - 1]) * 0.5)
 		if i == 0:
-			steps = [[-1.0, 0.0], [-0.7, 0.7], [0.0, 1.0]] if radius > 0.009 else [[-0.7, 0.0], [0.0, 1.0]]
+			steps = [[-1.0, 0.0], [-0.7, 0.7], [0.0, 1.0]] if radius > 0.009 and not coarse else [[-0.7, 0.0], [0.0, 1.0]]
 		elif i == last:
-			steps = [[0.0, 1.0], [0.7, 0.7], [1.0, 0.0]] if radius > 0.009 else [[0.0, 1.0], [0.7, 0.0]]
+			steps = [[0.0, 1.0], [0.7, 0.7], [1.0, 0.0]] if radius > 0.009 and not coarse else [[0.0, 1.0], [0.7, 0.0]]
 		for s: Array in steps:
 			var ring: Array = []
 			for j in sides:
@@ -175,6 +206,11 @@ func tube(points: Array, radii: Array, colors: Array, sides := 7, flat := 1.0, x
 func ball(center: Vector3, radius: float, color: Color, squash := 1.0, part := 1.0, rings := 0, sides := 10) -> ModelKit:
 	if rings == 0:
 		rings = 4 if part < 1.0 else 6
+	if coarse:
+		if radius < 0.0024:
+			return self
+		rings = maxi(2, roundi(rings * 0.6))
+		sides = maxi(4, roundi(sides * 0.6))
 	for i in rings:
 		for j in sides:
 			var d: Array[Vector3] = []
@@ -245,7 +281,9 @@ func mesh() -> ArrayMesh:
 	arrays[Mesh.ARRAY_NORMAL] = _normals
 	arrays[Mesh.ARRAY_COLOR] = _colors
 	arrays[Mesh.ARRAY_TEX_UV] = _uvs
+	if _moves:
+		arrays[Mesh.ARRAY_TEX_UV2] = _parts
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	m.surface_set_material(0, material())
+	m.surface_set_material(0, person_material() if _moves else material())
 	return m
