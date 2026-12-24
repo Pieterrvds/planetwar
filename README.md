@@ -5,6 +5,8 @@ Realities are colliding and only one planet survives.
 
 ![Planet War](docs/screenshot.png)
 
+**[Play it in your browser](https://pieterrvds.github.io/planetwar/)**, on a phone or a computer.
+
 ## Playing
 
 - **Swipe** to turn your planet, **pinch** to zoom (mouse: drag and scroll wheel).
@@ -42,5 +44,8 @@ godot --headless --path . -s tests/balance_test.gd
 godot --headless --path . -s tests/restart_test.gd
 mkdir -p build/web && godot --headless --path . --export-release Web build/web/index.html
 ```
+
+Every push to `main` runs the tests and puts the newest version online with GitHub Pages
+(`.github/workflows/pages.yml`).
 
 The font is Lilita One, under the SIL Open Font License (`fonts/OFL.txt`).
