@@ -946,7 +946,7 @@ func ground_at(p: Planet, at: Vector2) -> Vector3:
 func slot_at(at: Vector2) -> int:
 	var best := -1
 	var closest := PICK_DISTANCE
-	for i in war.player().free_slots():
+	for i in war.player().free_slots(placing as Balance.Kind):
 		if not slot_visible(i):
 			continue
 		var d := slot_screen_position(i).distance_to(at)
@@ -994,7 +994,7 @@ func _add_markers() -> void:
 func _update_markers() -> void:
 	if _markers.is_empty():
 		return
-	var free := war.player().free_slots() if placing >= 0 and placing != Balance.Kind.SHIP else ([] as Array[int])
+	var free := war.player().free_slots(placing as Balance.Kind) if placing >= 0 and placing != Balance.Kind.SHIP else ([] as Array[int])
 	var pulse := 1.0 + 0.1 * sin(_clock * 6.0)
 	for m in _harbour_marks:
 		m.visible = placing == Balance.Kind.SHIP
@@ -1002,10 +1002,12 @@ func _update_markers() -> void:
 			var dir := m.position.normalized()
 			m.position = dir * (Balance.PLANET_RADIUS + 0.05)
 			m.basis = Planet.upright(dir).scaled(Vector3.ONE * pulse)
+	# A bigger ring for a bigger building.
+	var wide := clampf(float(Balance.BUILDINGS[maxi(placing, 0)].room) / 0.1, 0.65, 0.95)
 	for i in _markers.size():
 		var m := _markers[i]
 		m.visible = i in free
 		if m.visible:
 			var dir := war.player().terrain.slots[i]
 			m.position = dir * (war.player().terrain.surface_radius(dir) + 0.05)
-			m.basis = Planet.upright(dir).scaled(Vector3.ONE * pulse)
+			m.basis = Planet.upright(dir).scaled(Vector3.ONE * pulse * wide)

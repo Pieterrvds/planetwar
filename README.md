@@ -25,6 +25,10 @@ the strongest survives.
 - Tap an asteroid for ore, or swipe it to throw it at your target.
 - Lotte, your scientist, warns you when something is about to happen.
 
+Buildings need ground. A Wind Turbine or a small Cannon fits almost anywhere, a Reactor covers as much as
+three Habitats, and great cannons, lasers, towers and solar fields grow with their first upgrade path.
+A planet holds up to 54 buildings on almost 200 spots, so no two worlds look the same.
+
 A match takes 20 minutes, 1 hour or 3 hours. It is saved on your device all the time, so you can stop and
 continue tomorrow.
 
@@ -72,7 +76,7 @@ godot --headless --path . -s tests/balance_test.gd
 mkdir -p build/web && godot --headless --path . --export-release Web build/web/index.html
 ```
 
-`match_test.gd -- _ships _nuclear` runs only those tests. `balance_test.gd` plays whole matches. Add `-- <length> <difficulty> <matches>` to play only some, for
+`match_test.gd -- _ships _nuclear` runs only those tests. `balance_test.gd` plays whole matches. Add `-- <length> <difficulty> <matches> <first match>` to play only some, for
 example `-- 0 1 4` for four quick matches on normal.
 
 Every push to `main` runs the tests and puts the newest version online with GitHub Pages

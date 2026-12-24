@@ -95,8 +95,8 @@ func _spend() -> bool:
 		if not done and (b == null or not _nuke_problem(b).begins_with("Not enough")):
 			_saving = {}
 	elif _saving.has("kind"):
-		var free := planet.free_slots()
 		var kind: Balance.Kind = _saving.kind
+		var free := planet.free_slots(kind)
 		if kind == Balance.Kind.SHIP:
 			var sea := planet.terrain.harbours()
 			done = not sea.is_empty() and planet.launch_ship(sea.pick_random())
@@ -124,7 +124,7 @@ func _next_wish() -> Dictionary:
 			if b.kind in [Balance.Kind.LAB, Balance.Kind.BASE] and _nuke_problem(b) in ["", "Not enough ore", "Not enough energy"]:
 				return {"nuke": b}
 	var kind := next_kind()
-	var can_build := kind == Balance.Kind.SHIP or not planet.free_slots().is_empty()
+	var can_build := kind == Balance.Kind.SHIP or not planet.free_slots(kind).is_empty()
 	var wishes: Array[Dictionary] = []
 	for b in planet.buildings:
 		for path in 3:
@@ -162,6 +162,8 @@ func next_kind() -> Balance.Kind:
 			Balance.Kind.WIND, Balance.Kind.REACTOR, Balance.Kind.SHIP]:
 		if kind == Balance.Kind.SHIP and (planet.terrain.harbours().is_empty()
 				or planet.count(kind, false) >= planet.fleet_limit()):
+			continue
+		if kind != Balance.Kind.SHIP and planet.free_slots(kind).is_empty():
 			continue
 		var share: float = (planet.count(kind, false) + 0.5) / (MIX[kind] * planet.palette.likes.get(kind, 1.0))
 		if share < lowest:

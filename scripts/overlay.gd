@@ -96,7 +96,7 @@ func _draw_health(planet: Planet) -> void:
 	for b in planet.buildings:
 		if b != selected and (b.health >= 0.995 or not b.is_built()) and not b.ruined:
 			continue
-		var top := b.global_position + (planet.global_basis * b.dir).normalized() * 0.42
+		var top := b.global_position + (planet.global_basis * b.dir).normalized() * (0.17 + b.room() * 2.5)
 		if not faces_us(planet, b.global_position):
 			continue
 		var at := camera.unproject_position(top)

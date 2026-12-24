@@ -3,6 +3,8 @@ extends Node3D
 ## One building on a planet: its upgrades, its health and, for weapons and domes, its state.
 
 const SIZE := 0.6
+## Radius of the round base in the models.
+const PAD := 0.5
 
 var kind: Balance.Kind
 var slot: int
@@ -100,7 +102,18 @@ func max_hp() -> float:
 
 ## Upgraded buildings are bigger.
 func _size() -> float:
-	return SIZE * (1.0 + 0.055 * best_tier())
+	if is_ship():
+		return SIZE * (1.0 + 0.055 * best_tier())
+	return room() / PAD * Balance.PLANET_RADIUS * (1.0 + 0.02 * best_tier())
+
+
+## How far this building reaches from its middle, as an angle on the planet.
+func room() -> float:
+	return room_with(kind, tiers)
+
+
+static func room_with(what: Balance.Kind, with: Array) -> float:
+	return float(Balance.BUILDINGS[what].room) + float(Balance.GROWTH.get(what, 0.0)) * maxi(0, int(with[0]) - 2)
 
 
 ## The path that went furthest decides what the building looks like.
@@ -190,7 +203,7 @@ func is_ship() -> bool:
 	return kind == Balance.Kind.SHIP
 
 
-## Keeps to the water and away from other ships.
+## Keeps to the water, away from other ships and from buildings on the coast.
 func sail(delta: float, planet: Planet) -> void:
 	if heading == Vector3.ZERO:
 		heading = dir.cross(Vector3.RIGHT if absf(dir.x) < 0.9 else Vector3.UP).rotated(dir, randf() * TAU)
@@ -202,7 +215,7 @@ func sail(delta: float, planet: Planet) -> void:
 	_course -= turn
 	heading = (heading - dir * heading.dot(dir)).normalized().rotated(dir, turn)
 	var next := (dir + heading * Balance.SHIP_SPEED * float(stats.speed) * delta).normalized()
-	if planet.terrain.is_sea((next + heading * 0.05).normalized()):
+	if planet.terrain.is_sea(next) and planet.terrain.is_sea((next + heading * 0.05).normalized()):
 		dir = next
 	_float_on(planet)
 
@@ -215,7 +228,7 @@ func _pick_course(planet: Planet) -> float:
 		for ahead: float in [0.07, 0.14, 0.22]:
 			var spot := (dir + way * ahead).normalized()
 			if not planet.terrain.is_sea(spot) or planet.buildings.any(func(b: Building) -> bool:
-					return b != self and b.is_ship() and b.dir.angle_to(spot) < 0.13):
+					return b != self and b.dir.angle_to(spot) < (0.13 if b.is_ship() else b.room() + 0.05)):
 				free = false
 				break
 		if free:

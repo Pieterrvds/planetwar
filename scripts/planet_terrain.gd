@@ -5,6 +5,9 @@ extends Node3D
 const DETAIL := 5
 const SEA := -0.12
 const SLOT_COUNT := 40
+## The first ones are flat from the start. With the extra spots in between, if there is enough land.
+const MOST_SLOTS := 190
+const SLOT_GAP := 0.145
 const SLOT_FLAT := 0.092
 const CELLS := 6.0
 const CRATER_LIMIT := 60
@@ -21,6 +24,8 @@ static var _faces := PackedInt32Array()
 var palette: Dictionary
 var _sea := SEA
 var slots: Array[Vector3] = []
+## Ground that was levelled for a big building: [direction, radius].
+var _levelled: Array[Array] = []
 ## Each crater is [direction, size].
 var craters: Array = []
 
@@ -68,6 +73,7 @@ func generate(world_seed: int, look: Dictionary) -> void:
 		_pick_slots()
 		if slots.size() >= SLOT_COUNT:
 			break
+	_add_slots()
 	if blind:
 		return
 	if _dirs.is_empty():
@@ -217,11 +223,15 @@ func _base_radius(dir: Vector3) -> float:
 		r += minf(n, 0.1) * 0.55 + smoothstep(0.12, 0.42, n) * (0.06 + 0.3 * ridge * ridge) * float(palette.peaks)
 	else:
 		r += maxf(n, -0.2) * 0.8
-	for s in slots:
-		var d := dir.dot(s)
+	for i in mini(SLOT_COUNT, slots.size()):
+		var d := dir.dot(slots[i])
 		if d > 0.98:
 			var w := 1.0 - smoothstep(SLOT_FLAT, SLOT_FLAT * 1.75, acos(minf(d, 1.0)))
 			r = lerpf(r, Balance.PLANET_RADIUS + 0.075, w)
+	for a: Array in _levelled:
+		var away := dir.angle_to(a[0])
+		if away < a[1] * 1.7:
+			r = lerpf(r, Balance.PLANET_RADIUS + 0.075, 1.0 - smoothstep(a[1], a[1] * 1.7, away))
 	return r
 
 
@@ -303,6 +313,50 @@ func _pick_slots() -> void:
 					worst_dot = slots[i].dot(slots[j])
 					worst = i
 		slots.remove_at(worst)
+
+
+## Fills the gaps with more spots, the widest first. The first ones never move, so old matches still fit.
+func _add_slots() -> void:
+	var spare := PackedVector3Array()
+	var gaps := PackedFloat32Array()
+	for dir in _spread(900):
+		var n := _land.get_noise_3dv(dir) - _sea
+		if n > 0.025:
+			var gap := INF
+			for s in slots:
+				gap = minf(gap, s.angle_to(dir))
+			spare.append(dir)
+			gaps.append(gap)
+	while slots.size() < MOST_SLOTS and not spare.is_empty():
+		var best := 0
+		for i in gaps.size():
+			if gaps[i] > gaps[best]:
+				best = i
+		if gaps[best] < SLOT_GAP:
+			return
+		var spot := spare[best]
+		slots.append(spot)
+		for i in gaps.size():
+			gaps[i] = minf(gaps[i], spare[i].angle_to(spot))
+
+
+## Makes the ground flat for a building, and fills small craters under it.
+func level(dir: Vector3, radius: float) -> void:
+	var filled := craters.filter(func(c: Array) -> bool: return c[1] < 0.2 and c[0].angle_to(dir) < radius + c[1] * 0.5)
+	for c: Array in filled:
+		craters.erase(c)
+		if not blind:
+			_wounds.append(c)
+	var flat := radius <= SLOT_FLAT and slots.find(dir) < SLOT_COUNT
+	if not flat:
+		_levelled.append([dir, radius])
+	if blind or (filled.is_empty() and flat):
+		return
+	for i in _dirs.size():
+		if _dirs[i].dot(dir) > cos(radius * 1.8):
+			_plain_radii[i] = _base_radius(_dirs[i])
+	_wounds.append([dir, radius * 1.2])
+	_dirty = true
 
 
 func _smooth_normals() -> void:

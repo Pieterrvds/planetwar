@@ -52,7 +52,7 @@ func tick(delta: float) -> void:
 	var goal := _target
 	if site != null:
 		# Stand beside the building, not inside it.
-		goal = Planet.beside(site.dir, dir)
+		goal = Planet.beside(site.dir, dir, site.room() + 0.02)
 	var angle := dir.angle_to(goal)
 	var moving := angle > 0.02
 	at_work = site != null and not moving

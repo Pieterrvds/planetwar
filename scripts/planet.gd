@@ -32,6 +32,8 @@ var ore := Balance.START_ORE
 var energy := Balance.START_ENERGY
 var population := 0.0
 var income := 1.0
+## Ships not counted. Enemies get fewer on the easier levels.
+var most_buildings := Balance.MOST_BUILDINGS
 var price := 1.0  # match length makes upgrades cost more or less
 var storm := 1.0  # solar storm event
 var surge := 1.0  # rift surge event
@@ -56,6 +58,8 @@ var prey: Building
 var auto_fire := true
 
 var _slot_used: Array[Building] = []
+## How big a building may be on each spot, kept until something changes.
+var _space := PackedFloat32Array()
 var _trees: MultiMeshInstance3D
 var _tree_dirs := PackedVector3Array()
 var _detail := true
@@ -81,7 +85,7 @@ func setup(new_index: int, new_seed: int, new_reality := -1) -> void:
 func settle() -> void:
 	var home := nearest_slot(Vector3.BACK)
 	_add_building(Balance.Kind.HOUSE, home).work(1000.0)
-	var spots := free_slots()
+	var spots := free_slots(Balance.Kind.WORKSHOP)
 	spots.sort_custom(func(a: int, b: int) -> bool:
 		return terrain.slots[a].dot(terrain.slots[home]) > terrain.slots[b].dot(terrain.slots[home]))
 	_add_building(Balance.Kind.WORKSHOP, spots[0]).work(1000.0)
@@ -243,8 +247,10 @@ func build_problem(kind: Balance.Kind) -> String:
 			return "There is no open sea here"
 		if count(kind, false) >= fleet_limit():
 			return "Your fleet is full" if tech.weapons >= Upgrades.TIERS else "Research Weapons for a bigger fleet"
-	elif free_slots().is_empty():
-		return "Your planet is full"
+	elif buildings.size() - count(Balance.Kind.SHIP, false) >= most_buildings:
+		return "No more than %d buildings" % most_buildings
+	elif free_slots(kind).is_empty():
+		return "Your planet is full" if free_slots(Balance.Kind.WIND).is_empty() else "No room for something this big"
 	if Balance.is_weapon(kind) and soldiers_used() + Balance.CREW > soldiers():
 		return "Not enough soldiers. Build a Military Base"
 	if ore < building_cost(kind):
@@ -267,16 +273,38 @@ func launch_ship(where: Vector3) -> bool:
 	return true
 
 
-func free_slots() -> Array[int]:
+## The spots where a kind of building still fits.
+func free_slots(kind: Balance.Kind) -> Array[int]:
+	if _space.is_empty():
+		_measure_space()
+	var need: float = Balance.BUILDINGS[kind].room - 0.0001
 	var free: Array[int] = []
-	for i in _slot_used.size():
-		if _slot_used[i] == null:
+	if buildings.size() - count(Balance.Kind.SHIP, false) >= most_buildings:
+		return free
+	for i in _space.size():
+		if _space[i] >= need:
 			free.append(i)
 	return free
 
 
+func _measure_space() -> void:
+	_space.resize(terrain.slots.size())
+	_space.fill(9.0)
+	for b in buildings:
+		if b.slot >= 0:
+			var reach := b.room()
+			for i in _space.size():
+				_space[i] = minf(_space[i], terrain.slots[i].angle_to(b.dir) - reach)
+
+
+## Can this building grow to a size without touching its neighbours?
+func can_grow(b: Building, room: float) -> bool:
+	return room <= b.room() or buildings.all(func(o: Building) -> bool:
+		return o == b or o.slot < 0 or o.dir.angle_to(b.dir) - o.room() >= room - 0.004)
+
+
 func start_building(kind: Balance.Kind, slot: int) -> bool:
-	if hp <= 0.0 or kind == Balance.Kind.SHIP or build_problem(kind) != "" or _slot_used[slot] != null:
+	if hp <= 0.0 or kind == Balance.Kind.SHIP or build_problem(kind) != "" or not slot in free_slots(kind):
 		return false
 	ore -= building_cost(kind)
 	_add_building(kind, slot)
@@ -299,6 +327,10 @@ func upgrade_problem(b: Building, path: int) -> String:
 	var fx: Dictionary = Upgrades.next(b.kind, b.tiers, path)[2]
 	if fx.keys().all(func(key: String) -> bool: return CAPS.has(key) and totals[key] > CAPS[key] - 0.001):
 		return "Maximum reached"
+	var bigger := b.tiers.duplicate()
+	bigger[path] += 1
+	if not can_grow(b, Building.room_with(b.kind, bigger)):
+		return "Needs more room around it"
 	if ore < upgrade_cost(b, path):
 		return "Not enough ore"
 	return ""
@@ -308,7 +340,11 @@ func buy_upgrade(b: Building, path: int) -> bool:
 	if upgrade_problem(b, path) != "":
 		return false
 	ore -= upgrade_cost(b, path)
+	var before := b.room()
 	b.upgrade(path)
+	if b.room() > before:
+		_space.clear()
+		_settle_ground(b)
 	recount()
 	return true
 
@@ -345,11 +381,20 @@ func _add_building(kind: Balance.Kind, slot: int, at := Vector3.ZERO) -> Buildin
 	add_child(b)
 	b.basis = upright(dir)
 	b.setup(kind, slot, dir, reality)
-	b.position = dir * (terrain.surface_radius(dir) if slot >= 0 else Balance.PLANET_RADIUS)
+	b.position = dir * Balance.PLANET_RADIUS
 	buildings.append(b)
 	if slot >= 0:
 		_slot_used[slot] = b
+		_space.clear()
+		_settle_ground(b)
 	return b
+
+
+## Levels the ground and clears the trees for a building.
+func _settle_ground(b: Building) -> void:
+	terrain.level(b.dir, b.room())
+	_fell_trees(b.dir, b.room() / 1.3 + 0.015)
+	b.position = b.dir * terrain.surface_radius(b.dir)
 
 
 func _build_site(site: Building, delta: float) -> void:
@@ -406,6 +451,7 @@ func _remove_building(b: Building) -> void:
 	buildings.erase(b)
 	if b.slot >= 0:
 		_slot_used[b.slot] = null
+		_space.clear()
 	b.queue_free()
 	recount()
 
@@ -508,7 +554,7 @@ func _match_handymen() -> void:
 			h.hut = b
 			h.visible = _detail
 			add_child(h)
-			h.setup(self, beside(b.dir, random_dir()), _handyman_looks())
+			h.setup(self, beside(b.dir, random_dir(), b.room() + 0.02), _handyman_looks())
 			handymen.append(h)
 			here += 1
 
@@ -729,7 +775,7 @@ func take_hit(dir: Vector3, shot: Dictionary) -> String:
 			var share: float = 1.0 - b.dir.angle_to(dir) / float(Balance.NUKE.reach)
 			if share > 0.0:
 				_hurt(b, damage * minf(1.0, share * 1.6))
-		elif b.dir.angle_to(dir) < 0.075 + crater * 0.7:
+		elif b.dir.angle_to(dir) < b.room() * 0.85 + crater * 0.7:
 			if not b.is_ship() or randf() >= float(b.stats.dodge):
 				_hurt(b, damage * shot.raze * Balance.BUILDING_DAMAGE)
 	for p in people:
@@ -755,8 +801,8 @@ func _hurt(b: Building, damage: float) -> void:
 
 func _scar(dir: Vector3, size: float, whole := false) -> void:
 	# Leave the ground under buildings flat enough to stand on.
-	for s in terrain.slots:
-		if not whole and s.angle_to(dir) < size + 0.05:
+	for b in buildings:
+		if not whole and not b.is_ship() and b.dir.angle_to(dir) < size + b.room() * 0.5:
 			size = maxf(0.03, size * 0.6)
 			break
 	terrain.add_crater(dir, size)
@@ -813,11 +859,11 @@ func _handyman_looks() -> Callable:
 
 
 ## A spot at the edge of a building, on the side of `from`.
-static func beside(center: Vector3, from: Vector3) -> Vector3:
+static func beside(center: Vector3, from: Vector3, away := 0.115) -> Vector3:
 	var side := from - center * from.dot(center)
 	if side.length_squared() < 0.0001:
 		side = center.cross(Vector3.RIGHT if absf(center.x) < 0.9 else Vector3.UP)
-	return (center + side.normalized() * 0.115).normalized()
+	return (center + side.normalized() * away).normalized()
 
 
 func random_walk_target(from: Vector3) -> Vector3:
@@ -854,8 +900,6 @@ func _plant_trees() -> void:
 			break
 		var dir := random_dir()
 		if not terrain.is_land(dir) or not terrain.is_wild(dir):
-			continue
-		if terrain.slots.any(func(s: Vector3) -> bool: return s.dot(dir) > cos(0.135)):
 			continue
 		if terrain.surface_radius(dir) < Balance.PLANET_RADIUS + 0.22:
 			_tree_dirs.append(dir)

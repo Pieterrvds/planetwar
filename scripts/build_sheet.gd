@@ -98,8 +98,20 @@ func refresh(planet: Planet) -> void:
 	_info.text = Balance.BUILDINGS[_selected].info
 	if _selected == Balance.Kind.SHIP:
 		_info.text += " Fleet: %d of %d." % [planet.count(Balance.Kind.SHIP, false), planet.fleet_limit()]
+	if _selected != Balance.Kind.SHIP:
+		_info.text += " " + size_text(_selected as Balance.Kind)
 	_place.disabled = problem != ""
 	_place.text = ("CHOOSE A SPOT AT SEA" if _selected == Balance.Kind.SHIP else "CHOOSE A SPOT") if problem == "" else problem
+
+
+## How much ground a building takes, compared with a Habitat.
+static func size_text(kind: Balance.Kind) -> String:
+	var share: float = pow(Balance.BUILDINGS[kind].room / Balance.BUILDINGS[Balance.Kind.HOUSE].room, 2.0)
+	if share < 0.8:
+		return "Takes very little ground."
+	if share < 1.2:
+		return "Takes little ground."
+	return "Takes the ground of %s Habitats." % ("one and a half" if share < 1.75 else ("two and a half" if share > 2.2 and share < 2.75 else str(roundi(share))))
 
 
 ## A picture of the real 3D model for its button.

@@ -6,32 +6,39 @@ enum Kind { HOUSE, LAB, BASE, MINE, SOLAR, CANNON, LASER, SHIELD, WORKSHOP, WIND
 
 ## cost = ore for the first one, time = seconds of work for a single builder,
 ## field = which research unlocks its higher tiers.
+## room = how far a building reaches from its middle, as an angle. A Reactor covers as much as three Habitats.
 const BUILDINGS := {
-	Kind.HOUSE: {"name": "Habitat", "cost": 40, "time": 8.0, "hp": 90.0, "field": "construction",
+	Kind.HOUSE: {"name": "Habitat", "room": 0.085, "cost": 40, "time": 8.0, "hp": 90.0, "field": "construction",
 		"info": "Home for people. They dig up ore and construct buildings."},
-	Kind.LAB: {"name": "Lab", "cost": 110, "time": 14.0, "hp": 80.0, "field": "construction",
+	Kind.LAB: {"name": "Lab", "room": 0.105, "cost": 110, "time": 14.0, "hp": 80.0, "field": "construction",
 		"info": "Scientists research the technology you need for tier 3 and higher, and one day a nuclear missile."},
-	Kind.BASE: {"name": "Military Base", "cost": 90, "time": 12.0, "hp": 140.0, "field": "weapons",
+	Kind.BASE: {"name": "Military Base", "room": 0.135, "cost": 90, "time": 12.0, "hp": 140.0, "field": "weapons",
 		"info": "Trains soldiers. Every cannon and laser needs 2 of them."},
-	Kind.MINE: {"name": "Mine", "cost": 60, "time": 9.0, "hp": 110.0, "field": "energy",
+	Kind.MINE: {"name": "Mine", "room": 0.105, "cost": 60, "time": 9.0, "hp": 110.0, "field": "energy",
 		"info": "Digs up ore day and night."},
-	Kind.SOLAR: {"name": "Solar Array", "cost": 35, "time": 6.0, "hp": 60.0, "field": "energy",
+	Kind.SOLAR: {"name": "Solar Array", "room": 0.085, "cost": 35, "time": 6.0, "hp": 60.0, "field": "energy",
 		"info": "Energy for weapons and shields."},
-	Kind.CANNON: {"name": "Cannon", "cost": 70, "time": 10.0, "hp": 120.0, "field": "weapons",
+	Kind.CANNON: {"name": "Cannon", "room": 0.08, "cost": 70, "time": 10.0, "hp": 120.0, "field": "weapons",
 		"info": "Heavy shells. Strong against buildings."},
-	Kind.LASER: {"name": "Laser", "cost": 120, "time": 12.0, "hp": 90.0, "field": "weapons",
+	Kind.LASER: {"name": "Laser", "room": 0.08, "cost": 120, "time": 12.0, "hp": 90.0, "field": "weapons",
 		"info": "Fast and precise. Burns partly through shields."},
-	Kind.SHIELD: {"name": "Shield Dome", "cost": 100, "time": 12.0, "hp": 100.0, "field": "energy",
+	Kind.SHIELD: {"name": "Shield Dome", "room": 0.085, "cost": 100, "time": 12.0, "hp": 100.0, "field": "energy",
 		"info": "Protects itself and every building close to it."},
-	Kind.WORKSHOP: {"name": "Handyman Hut", "cost": 50, "time": 7.0, "hp": 90.0, "field": "construction",
+	Kind.WORKSHOP: {"name": "Handyman Hut", "room": 0.08, "cost": 50, "time": 7.0, "hp": 90.0, "field": "construction",
 		"info": "A handyman walks around and repairs damaged buildings."},
-	Kind.WIND: {"name": "Wind Turbine", "cost": 25, "time": 5.0, "hp": 70.0, "field": "energy",
+	Kind.WIND: {"name": "Wind Turbine", "room": 0.07, "cost": 25, "time": 5.0, "hp": 70.0, "field": "energy",
 		"info": "Cheap energy. Helps with weather and work."},
-	Kind.REACTOR: {"name": "Reactor", "cost": 240, "time": 20.0, "hp": 150.0, "field": "energy",
+	Kind.REACTOR: {"name": "Reactor", "room": 0.15, "cost": 240, "time": 20.0, "hp": 150.0, "field": "energy",
 		"info": "A lot of energy, but it explodes when it is destroyed."},
-	Kind.SHIP: {"name": "Warship", "cost": 130, "time": 16.0, "hp": 130.0, "field": "weapons",
+	Kind.SHIP: {"name": "Warship", "room": 0.1, "cost": 130, "time": 16.0, "hp": 130.0, "field": "weapons",
 		"info": "Sails the oceans and fires. Always on the move, so it is hard to hit. Needs 2 soldiers."},
 }
+## The first upgrade path makes some buildings bigger from tier 3 on, by this much per tier.
+const GROWTH := {Kind.CANNON: 0.016, Kind.LASER: 0.011, Kind.HOUSE: 0.012, Kind.SOLAR: 0.012}
+
+## Ships not counted. More would be too much for a phone.
+const MOST_BUILDINGS := 54
+
 ## Every extra building of the same kind costs this much more.
 const COST_GROWTH := 0.16
 
@@ -40,16 +47,16 @@ const COST_GROWTH := 0.16
 ## old_peace = the same for matches that were saved before this was made longer.
 const LENGTHS := [
 	{"name": "Quick", "minutes": 20.0, "peace": 3.5, "old_peace": 2.0, "price": 0.4, "hp": 0.22, "bots": 0.6, "text": "20 minutes"},
-	{"name": "Standard", "minutes": 60.0, "peace": 7.0, "old_peace": 4.0, "price": 1.0, "hp": 1.0, "bots": 1.0, "text": "1 hour"},
-	{"name": "Epic", "minutes": 180.0, "peace": 10.0, "old_peace": 6.0, "price": 2.2, "hp": 7.0, "bots": 1.0, "text": "3 hours"},
+	{"name": "Standard", "minutes": 60.0, "peace": 7.0, "old_peace": 4.0, "price": 1.0, "hp": 1.0, "bots": 0.82, "text": "1 hour"},
+	{"name": "Epic", "minutes": 180.0, "peace": 10.0, "old_peace": 6.0, "price": 2.2, "hp": 7.0, "bots": 0.82, "text": "3 hours"},
 ]
 
 ## income = how fast the bots earn, pause = how long they hesitate, focus = how often they pick you,
 ## nukes = how many nuclear missiles each of them may fire.
 const DIFFICULTIES := [
-	{"name": "Easy", "income": 0.4, "pause": 3.0, "focus": 0.2, "nukes": 0},
-	{"name": "Normal", "income": 0.8, "pause": 1.2, "focus": 0.45, "nukes": 2},
-	{"name": "Hard", "income": 1.0, "pause": 0.7, "focus": 0.6, "nukes": 5},
+	{"name": "Easy", "income": 0.4, "pause": 3.0, "focus": 0.2, "buildings": 28, "nukes": 0},
+	{"name": "Normal", "income": 0.8, "pause": 1.2, "focus": 0.45, "buildings": 36, "nukes": 2},
+	{"name": "Hard", "income": 1.0, "pause": 0.7, "focus": 0.6, "buildings": 48, "nukes": 5},
 ]
 
 ## The second enemy breaks through after this share of the war.
@@ -92,7 +99,7 @@ const DOME_LIMIT := 0.95
 const SHIP_SPEED := 0.03
 const SHIP_TURN := 0.9
 ## A destroyed reactor damages everything within this angle.
-const MELTDOWN := 0.5
+const MELTDOWN := 0.45
 const MELTDOWN_DAMAGE := 90.0
 
 ## Part of the price you get back when you dismantle, or pay to rebuild a ruin.

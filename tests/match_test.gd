@@ -10,7 +10,7 @@ func _initialize() -> void:
 	await process_frame
 	# Names after "--" run only those tests, so they can run side by side.
 	var only := OS.get_cmdline_user_args()
-	for test: Callable in [_craters, _handyman, _breach, _reactor, _upgrades, _ships, _fleet_saving, _old_save, _domes, _nuclear, _enemies, _saving, _idle_player, _screens]:
+	for test: Callable in [_craters, _handyman, _breach, _reactor, _upgrades, _ships, _fleet_saving, _old_save, _domes, _room, _nuclear, _enemies, _saving, _idle_player, _screens]:
 		if not only.is_empty() and not test.get_method() in only:
 			continue
 		print("- ", test.get_method())
@@ -70,7 +70,7 @@ func _handyman() -> void:
 	_check(house.health >= 1.0, "a requested repair of a scratch should happen")
 	# A building site that is destroyed stays a ruin.
 	me.ore = 1000.0
-	me.start_building(Balance.Kind.MINE, me.free_slots()[0])
+	me.start_building(Balance.Kind.MINE, me.free_slots(Balance.Kind.MINE)[0])
 	var site: Building = me.buildings.back()
 	me._hurt(site, 100000.0)
 	_run(war, 40.0)
@@ -105,12 +105,12 @@ func _reactor() -> void:
 	var war := _new_war()
 	var me := war.player()
 	me.ore = 100000.0
-	# The two free spots closest to each other.
+	# The two spots closest to each other where both fit.
 	var best := [0, 0, INF]
-	for i in me.free_slots():
-		for j in me.free_slots():
+	for i in me.free_slots(Balance.Kind.REACTOR):
+		for j in me.free_slots(Balance.Kind.MINE):
 			var apart := me.terrain.slots[i].angle_to(me.terrain.slots[j])
-			if i != j and apart < best[2]:
+			if i != j and apart < best[2] and apart > 0.26:
 				best = [i, j, apart]
 	_check(me.start_building(Balance.Kind.REACTOR, best[0]), "a reactor can be built")
 	var reactor: Building = me.buildings.back()
@@ -149,7 +149,7 @@ func _rich_war(number := 7) -> War:
 
 
 func _put(me: Planet, kind: Balance.Kind, tiers: Array) -> Building:
-	_check(me.start_building(kind, me.free_slots()[0]), "building %d can be placed" % kind)
+	_check(me.start_building(kind, me.free_slots(kind)[0]), "building %d can be placed" % kind)
 	var b: Building = me.buildings.back()
 	b.tiers.assign(tiers)
 	b._refresh_stats()
@@ -159,7 +159,12 @@ func _put(me: Planet, kind: Balance.Kind, tiers: Array) -> Building:
 
 
 func _ships() -> void:
-	var war := _rich_war()
+	for number in [7, 8, 9]:
+		_sail(number)
+
+
+func _sail(number: int) -> void:
+	var war := _rich_war(number)
 	var me := war.player()
 	for i in 5:
 		_put(me, Balance.Kind.BASE, [2, 0, 0])
@@ -271,6 +276,40 @@ func _domes() -> void:
 	_check(waiting.size() == hurt - me.handymen.size(), "the others wait in line")
 	for h in me.handymen:
 		_check(h.site != null and me.repair_time(h.site) > 0.0, "a busy handyman knows how long it takes")
+	war.free()
+
+
+## Big buildings need more ground than small ones.
+func _room() -> void:
+	var war := _rich_war()
+	var me := war.player()
+	_check(me.terrain.slots.size() > PlanetTerrain.SLOT_COUNT * 2, "there are plenty of spots, now %d" % me.terrain.slots.size())
+	var small := me.free_slots(Balance.Kind.WIND).size()
+	_check(me.free_slots(Balance.Kind.REACTOR).size() < small, "a reactor fits in fewer places than a wind turbine")
+	var reactor := _put(me, Balance.Kind.REACTOR, [0, 0, 0])
+	_check(small - me.free_slots(Balance.Kind.WIND).size() >= 2, "a reactor takes the place of several small buildings")
+	# Fill the planet with turbines and check that nothing touches.
+	while not me.free_slots(Balance.Kind.WIND).is_empty():
+		me.ore = 1e6
+		me.start_building(Balance.Kind.WIND, me.free_slots(Balance.Kind.WIND)[0])
+	for a in me.buildings:
+		for b in me.buildings:
+			if a != b:
+				_check(a.dir.angle_to(b.dir) >= a.room() + b.room() - 0.005, "buildings do not touch")
+	_check(me.build_problem(Balance.Kind.WIND) == "No more than %d buildings" % Balance.MOST_BUILDINGS, "a full planet says so")
+	_check(me.count(Balance.Kind.WIND, false) > 40, "a planet holds a lot, now %d" % me.buildings.size())
+	me.sell(reactor)
+	_check(not me.free_slots(Balance.Kind.REACTOR).is_empty(), "selling gives the ground back")
+	# A great cannon needs more ground than a small one.
+	for b in me.buildings.duplicate():
+		if b.kind == Balance.Kind.WIND:
+			me.sell(b)
+	var cannon := _put(me, Balance.Kind.CANNON, [2, 0, 0])
+	var before := cannon.room()
+	me.ore = 1e6
+	_check(me.buy_upgrade(cannon, 0) and cannon.room() > before, "a great cannon grows")
+	me._add_building(Balance.Kind.WIND, cannon.slot, cannon.dir.rotated(cannon.dir.cross(Vector3.UP).normalized(), cannon.room() + 0.07))
+	_check(me.upgrade_problem(cannon, 0) == "Needs more room around it", "it cannot grow into its neighbour")
 	war.free()
 
 
@@ -399,7 +438,7 @@ func _screens() -> void:
 	_check(game.state == game.State.PLAYING, "the match starts")
 	game.choose_building(Balance.Kind.MINE)
 	_check(game.placing == Balance.Kind.MINE, "you can choose a building")
-	game.place_at(game.war.player().free_slots()[0])
+	game.place_at(game.war.player().free_slots(Balance.Kind.MINE)[0])
 	_check(game.war.player().count(Balance.Kind.MINE, false) == 1, "you can place a building")
 	game.pause()
 	_check(game.state == game.State.PAUSED and SaveGame.exists(), "pausing saves the match")

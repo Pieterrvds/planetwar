@@ -85,10 +85,13 @@ func tick(delta: float, covered: bool) -> void:
 		_text.visible_characters = 0
 		Sound.play("talk")
 		Sound.buzz(140)
-	if _talking and covered and _time * TYPE_SPEED < _text.text.length() + 25:
-		# Interrupted. She will say it again when there is room.
-		_queue.push_front(_text.text)
+	if _talking and covered:
+		# She makes room at once, and says it again later if you could not read it yet.
+		if _time * TYPE_SPEED < _text.text.length() + 25:
+			_queue.push_front(_text.text)
 		_talking = false
+	if covered:
+		_slide = 0.0
 	if _talking and _time > _show_time:
 		_talking = false
 	_slide = move_toward(_slide, 1.0 if _talking else 0.0, delta * 4.5)

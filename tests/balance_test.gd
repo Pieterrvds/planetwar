@@ -1,6 +1,6 @@
 extends SceneTree
 ## Plays complete matches without graphics and checks rules and balance.
-## Run: godot --headless --path . -s tests/balance_test.gd -- [length 0-2] [difficulty 0-2] [matches] [trace]
+## Run: godot --headless --path . -s tests/balance_test.gd -- [length 0-2] [difficulty 0-2] [matches] [first match] [trace]
 ## Without arguments it plays quick and standard matches on every difficulty.
 
 const STEP := 0.25
@@ -14,8 +14,8 @@ func _initialize() -> void:
 	await process_frame
 	var args := OS.get_cmdline_user_args()
 	if args.size() >= 3:
-		trace = args.size() > 3
-		_series("bot", int(args[0]), int(args[1]), int(args[2]))
+		trace = args.size() > 4
+		_series("bot", int(args[0]), int(args[1]), int(args[2]), int(args[3]) if args.size() > 3 else 1)
 	else:
 		for level in 3:
 			_series("bot", 0, level, 4)
@@ -26,13 +26,13 @@ func _initialize() -> void:
 
 
 ## "bot" lets a computer play your side with an average pace, "idle" does nothing at all.
-func _series(style: String, length: int, level: int, matches: int) -> void:
+func _series(style: String, length: int, level: int, matches: int, first := 1) -> void:
 	var wins := 0
 	var minutes: Array[int] = []
 	var crashes := 0
 	var lost: Array[int] = []
 	for i in matches:
-		var r := _match(i + 1, style, length, level)
+		var r := _match(first + i, style, length, level)
 		wins += 1 if r.won else 0
 		crashes += 1 if r.collided else 0
 		minutes.append(roundi(r.time / 60.0))
@@ -54,7 +54,7 @@ func _match(number: int, style: String, length: int, level: int) -> Dictionary:
 	var ruins := [0]
 	var me := war.player()
 	me.building_ruined.connect(func(_b: Building) -> void: ruins[0] += 1)
-	_check(me.terrain.slots.size() == PlanetTerrain.SLOT_COUNT, "planet %d has too few spots" % number)
+	_check(me.terrain.slots.size() >= PlanetTerrain.SLOT_COUNT, "planet %d has too few spots" % number)
 	var stand_in := Bot.new(me, 1.2, 0.0)
 	me.auto_fire = false
 	var minute := 0

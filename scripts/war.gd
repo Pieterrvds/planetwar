@@ -77,6 +77,7 @@ func _add_planet(i: int, new_seed: int, reality: int) -> Planet:
 func _after_setup() -> void:
 	var level: Dictionary = Balance.DIFFICULTIES[difficulty]
 	for i in range(1, planets.size()):
+		planets[i].most_buildings = level.buildings
 		bots.append(Bot.new(planets[i], level.pause, level.focus, level.nukes))
 		planets[i].visible = planets[i].in_play()
 	_phase = Balance.phase(closeness())
