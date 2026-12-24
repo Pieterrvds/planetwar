@@ -1,12 +1,15 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1"]
-[ext_resource type="Script" path="res://scripts/planet.gd" id="2"]
+[ext_resource type="Script" path="res://scripts/view_camera.gd" id="2"]
 [ext_resource type="Script" path="res://scripts/hud.gd" id="3"]
 [ext_resource type="Shader" path="res://shaders/space.gdshader" id="4"]
+[ext_resource type="Texture2D" path="res://textures/noise.png" id="5"]
 
 [sub_resource type="ShaderMaterial" id="sky_mat"]
 shader = ExtResource("4")
+shader_parameter/noise = ExtResource("5")
+shader_parameter/tension = 0.0
 
 [sub_resource type="Sky" id="sky"]
 sky_material = SubResource("sky_mat")
@@ -16,9 +19,12 @@ radiance_size = 0
 background_mode = 2
 sky = SubResource("sky")
 ambient_light_source = 2
-ambient_light_color = Color(0.62, 0.6, 0.95, 1)
-ambient_light_energy = 0.55
+ambient_light_color = Color(0.66, 0.72, 0.9, 1)
+ambient_light_energy = 0.72
 reflected_light_source = 1
+tonemap_mode = 2
+tonemap_exposure = 1.0
+tonemap_white = 5.0
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1")
@@ -27,29 +33,29 @@ script = ExtResource("1")
 environment = SubResource("env")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
-rotation_degrees = Vector3(-42, 38, 0)
-light_color = Color(1, 0.95, 0.85, 1)
-light_energy = 1.0
+rotation_degrees = Vector3(-36, 42, 0)
+light_color = Color(1, 0.95, 0.88, 1)
+light_energy = 1.35
 shadow_enabled = true
-shadow_opacity = 0.75
+shadow_opacity = 0.85
+shadow_bias = 0.03
+shadow_normal_bias = 1.0
 directional_shadow_mode = 0
-directional_shadow_max_distance = 22.0
+directional_shadow_max_distance = 19.0
+
+[node name="Fill" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(12, -35, 0)
+light_color = Color(0.62, 0.74, 1, 1)
+light_energy = 0.38
+light_specular = 0.0
+sky_mode = 1
 
 [node name="Camera" type="Camera3D" parent="."]
-position = Vector3(0, 1, 11.6)
+script = ExtResource("2")
 keep_aspect = 0
 fov = 36.0
-far = 200.0
-
-[node name="Player" type="Node3D" parent="."]
-script = ExtResource("2")
-reality = 0
-
-[node name="Enemy" type="Node3D" parent="."]
-position = Vector3(2.6, 14.5, -28)
-rotation_degrees = Vector3(18, 0, -14)
-script = ExtResource("2")
-reality = 1
+near = 0.1
+far = 400.0
 
 [node name="Hud" type="CanvasLayer" parent="."]
 script = ExtResource("3")

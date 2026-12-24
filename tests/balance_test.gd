@@ -1,74 +1,90 @@
 extends SceneTree
 ## Plays complete matches without graphics and checks rules and balance.
-## Run: godot --headless --path . -s tests/balance_test.gd
+## Run: godot --headless --path . -s tests/balance_test.gd -- [length 0-2] [difficulty 0-2] [matches] [trace]
+## Without arguments it plays quick and standard matches on every difficulty.
 
-const MATCHES := 12
-const STEP := 0.1
-const LIMIT := 1500.0
+const STEP := 0.25
 
 var failures := 0
+var trace := false
 
 
 func _initialize() -> void:
-	# "quick" builds when it can, "casual" thinks as long as the bot, "idle" does nothing.
-	await _series("quick", Vector2(1.0, 3.0), Vector2(0.5, 2.0))
-	await _series("casual", Vector2(5.0, 10.0), Vector2(2.0, 7.0))
-	await _series("idle", Vector2(INF, INF), Vector2(INF, INF))
+	PlanetTerrain.blind = true
+	await process_frame
+	var args := OS.get_cmdline_user_args()
+	if args.size() >= 3:
+		trace = args.size() > 3
+		_series("bot", int(args[0]), int(args[1]), int(args[2]))
+	else:
+		for level in 3:
+			_series("bot", 0, level, 4)
+		_series("bot", 1, 1, 3)
+		_series("idle", 0, 1, 3)
 	print("FAILED" if failures else "ALL OK")
 	quit(1 if failures else 0)
 
 
-func _series(style: String, build_pause: Vector2, fire_pause: Vector2) -> void:
+## "bot" lets a computer play your side with an average pace, "idle" does nothing at all.
+func _series(style: String, length: int, level: int, matches: int) -> void:
 	var wins := 0
-	var total := 0.0
-	var longest := 0.0
-	for i in MATCHES:
-		var r: Array = await _match(i + 1, style, build_pause, fire_pause)
-		wins += 1 if r[0] else 0
-		total += r[1]
-		longest = maxf(longest, r[1])
-	print("%-7s wins %d/%d, average match %.1f min, longest %.1f min"
-		% [style, wins, MATCHES, total / MATCHES / 60.0, longest / 60.0])
-	if style == "quick":
-		_check(wins >= MATCHES * 0.7, "a quick player should usually win")
+	var minutes: Array[int] = []
+	var crashes := 0
+	var lost: Array[int] = []
+	for i in matches:
+		var r := _match(i + 1, style, length, level)
+		wins += 1 if r.won else 0
+		crashes += 1 if r.collided else 0
+		minutes.append(roundi(r.time / 60.0))
+		lost.append(r.ruins)
+	print("%-8s %-6s %-4s wins %d/%d, minutes %s, reached the collision %d, buildings lost %s" % [Balance.LENGTHS[length].name,
+		Balance.DIFFICULTIES[level].name, style, wins, matches, minutes, crashes, lost])
 	if style == "idle":
 		_check(wins == 0, "doing nothing should always lose")
 
 
-func _match(number: int, style: String, build_pause: Vector2, fire_pause: Vector2) -> Array:
-	var script: GDScript = load("res://scripts/main.gd")
-	script.fixed_seed = number
-	script.skip_title = true
-	var game: Node3D = load("res://scenes/main.tscn").instantiate()
-	root.add_child(game)
-	await process_frame
-	game.set_process(false)
-	_check(game.player.terrain.slots.size() == PlanetTerrain.SLOT_COUNT, "planet %d has too few spots" % number)
-	var stand_in := Bot.new(game.player)
-	var build_wait := build_pause.x
-	var fire_wait := fire_pause.x
-	var time := 0.0
-	while game.state == 1 and time < LIMIT:
-		game.step(STEP)
-		time += STEP
-		build_wait -= STEP
-		fire_wait -= STEP
-		if style != "idle" and build_wait <= 0.0:
-			var free: Array[int] = game.player.free_slots()
-			if not free.is_empty() and game.player.start_building(stand_in._next_kind(), free.pick_random()):
-				build_wait = randf_range(build_pause.x, build_pause.y)
-		if style != "idle" and fire_wait <= 0.0 and not game.player.loaded_cannons().is_empty():
-			game.player_fire()
-			fire_wait = randf_range(fire_pause.x, fire_pause.y)
-		_check(game.player.ore >= 0.0 and game.player.energy >= 0.0, "stock went below zero")
-	_check(game.state == 2, "match %d (%s) never ended" % [number, style])
-	var won: bool = game.enemy.hp <= 0.0
-	game.queue_free()
-	await process_frame
-	return [won, time]
+func _match(number: int, style: String, length: int, level: int) -> Dictionary:
+	seed(number * 31 + length * 7 + level)
+	var war := War.new()
+	root.add_child(war)
+	war.start(length, level, number * 1000)
+	var result := {}
+	war.finished.connect(func(won: bool, collided: bool) -> void: result.merge({"won": won, "collided": collided}))
+	war.breach.connect(func(p: Planet) -> void: war.arrive(p))
+	var ruins := [0]
+	var me := war.player()
+	me.building_ruined.connect(func(_b: Building) -> void: ruins[0] += 1)
+	_check(me.terrain.slots.size() == PlanetTerrain.SLOT_COUNT, "planet %d has too few spots" % number)
+	var stand_in := Bot.new(me, 1.2, 0.0)
+	me.auto_fire = false
+	var minute := 0
+	while result.is_empty() and war.elapsed < war.peace_time() + war.total_time() + 10.0:
+		if style == "bot":
+			stand_in.tick(STEP, war)
+			for a in war.asteroids.duplicate():
+				if randf() < 0.01:
+					war.mine_asteroid(a)
+		war.step(STEP)
+		for p in war.planets:
+			_check(p.ore >= -0.01 and p.energy >= -0.01, "stock went below zero")
+			_check(p.soldiers_used() <= p.soldiers() + 60, "too many weapons")
+		if trace and int(war.elapsed / 240.0) > minute:
+			minute = int(war.elapsed / 240.0)
+			print("  %3d min, lost %d buildings " % [minute * 4, ruins[0]], "  |  ".join(war.planets.map(func(p: Planet) -> String:
+				return "%3d%% ore+%.0f en+%.0f pop%d b%d up%d ruin%d tech%d men%d" % [100 * p.hp / p.max_hp, p.ore_rate(),
+					p.energy_rate(), p.population, p.buildings.size(),
+					p.buildings.reduce(func(n: int, b: Building) -> int: return n + b.tiers[0] + b.tiers[1] + b.tiers[2], 0),
+					p.buildings.filter(func(b: Building) -> bool: return b.ruined).size(),
+					p.tech.weapons + p.tech.energy + p.tech.construction, p.handymen.size()])))
+	_check(not result.is_empty(), "match %d never ended" % number)
+	result["time"] = war.elapsed
+	result["ruins"] = ruins[0]
+	war.free()
+	return result
 
 
-func _check(ok: bool, message: String) -> void:
+func _check(ok: bool, text: String) -> void:
 	if not ok:
 		failures += 1
-		printerr("  problem: ", message)
+		if failures < 20:
+			printerr("  problem: ", text)

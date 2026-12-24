@@ -1,97 +1,213 @@
 class_name Planet
 extends Node3D
-## A whole planet: ground, people, buildings and stockpiles. Used by player and bot alike.
+## A whole planet: ground, people, buildings, stockpiles and research. You and the bots use the same rules.
 
-signal struck(world_position: Vector3)
-signal building_lost(kind: Balance.Kind)
-signal building_done(kind: Balance.Kind)
+signal struck(world_position: Vector3, size: float)
+signal dome_struck(world_position: Vector3)
+signal building_ruined(building: Building)
+signal building_done(building: Building)
+signal research_done(field: String, tier: int)
 signal died
 
-@export var world_seed := 7
-@export_enum("Earth", "Ember") var reality := 0
+## Stats that count for the whole planet, added up over all buildings.
+const SHARED := ["people", "ore", "energy", "science", "soldiers", "ore_share", "build_speed", "repair", "tough",
+	"damage_share", "accuracy_share", "reload_cut", "shot_saving", "shield_saving", "armour", "discount"]
 
+## No matter how many upgrades you buy, these never go higher.
+const CAPS := {"ore_share": 4.0, "reload_cut": 0.6, "shot_saving": 0.7, "shield_saving": 0.7, "armour": 0.6, "discount": 0.45}
+
+var index := 0
+var reality := 0
 var palette: Dictionary
+var world_seed := 0
 var terrain: PlanetTerrain
+
+## False while the planet is still in its own reality.
+var arrived := true
+var max_hp := Balance.PLANET_HP
 var hp := Balance.PLANET_HP
 var ore := Balance.START_ORE
 var energy := Balance.START_ENERGY
+var population := 0.0
 var income := 1.0
+var price := 1.0  # match length makes upgrades cost more or less
+var storm := 1.0  # solar storm event
+var surge := 1.0  # rift surge event
+
 var buildings: Array[Building] = []
 var people: Array[Person] = []
+var handymen: Array[Handyman] = []
+var totals := {}
+## Highest tier that research allows, per field.
+var tech := {"weapons": 2, "energy": 2, "construction": 2}
+var project := ""
+var project_left := 0.0
 
-var _looks: Array[ArrayMesh] = []
+## What this planet fires at.
+var target: Planet
+var aim := Vector3.ZERO  # zero means anywhere
+var auto_fire := true
+
 var _slot_used: Array[Building] = []
-var _trees: Array[Node3D] = []
-var _spawn_timer := 0.0
+var _trees: MultiMeshInstance3D
+var _tree_dirs := PackedVector3Array()
+var _detail := true
+var _lazy := 0.0
+var _lazy_steps := 0
 
 
-func _ready() -> void:
-	setup(world_seed)
-
-
-func setup(new_seed: int) -> void:
-	palette = [Reality.EARTH, Reality.EMBER][reality]
+func setup(new_index: int, new_seed: int) -> void:
+	index = new_index
+	reality = new_index
+	world_seed = new_seed
+	palette = Reality.ALL[reality]
 	terrain = PlanetTerrain.new()
 	add_child(terrain)
 	terrain.generate(new_seed, palette)
 	_slot_used.resize(terrain.slots.size())
-	for shirt: Color in palette.shirts:
-		_looks.append(Models.person(palette, shirt))
-	_add_air()
-	_plant_trees()
-	# Everyone starts with one finished house.
+	if not PlanetTerrain.blind:
+		_plant_trees()
+	recount()
+
+
+## A new planet starts with a habitat and a handyman hut next to each other.
+func settle() -> void:
 	var home := nearest_slot(Vector3.BACK)
-	var house := _add_building(Balance.Kind.HOUSE, home)
-	house.work(1000.0)
-	while people.size() < people_capacity():
-		_add_person(beside(house.dir, random_dir()))
+	_add_building(Balance.Kind.HOUSE, home).work(1000.0)
+	var spots := free_slots()
+	spots.sort_custom(func(a: int, b: int) -> bool:
+		return terrain.slots[a].dot(terrain.slots[home]) > terrain.slots[b].dot(terrain.slots[home]))
+	_add_building(Balance.Kind.WORKSHOP, spots[0]).work(1000.0)
+	recount()
+	population = people_capacity()
+	_match_people()
+
+
+func alive() -> bool:
+	return hp > 0.0
+
+
+## Can be seen and shot at.
+func in_play() -> bool:
+	return hp > 0.0 and arrived
 
 
 func tick(delta: float) -> void:
 	if hp <= 0.0:
 		return
-	var idle := 0
-	for p in people:
-		p.tick(delta)
-		if p.site == null:
-			idle += 1
-	ore += ore_rate(idle) * delta
+	_tick_people(delta)
+	ore += ore_rate() * delta
 	energy += energy_rate() * delta
+	hp = minf(max_hp, hp + totals.repair * delta)
+	if project != "":
+		project_left -= totals.science * delta
+		if project_left <= 0.0:
+			_finish_research()
 	for b in buildings:
 		b.tick(delta)
-		if not b.is_built():
+		if not b.is_built() and not b.ruined:
 			_build_site(b, delta)
-	_grow(delta)
+	if population < people_capacity():
+		population = minf(population + delta * 0.8, people_capacity())
+	elif population > people_capacity():
+		population = maxf(population - delta * 2.0, people_capacity())
+	_match_people()
+
+
+func _tick_people(delta: float) -> void:
+	# Nobody looks at the small people of a far away planet, so move them less often.
+	_lazy += delta
+	_lazy_steps += 1
+	if not _detail and _lazy_steps < 5:
+		return
+	for p in people:
+		p.tick(_lazy)
+	for h in handymen:
+		h.tick(_lazy)
+	_lazy = 0.0
+	_lazy_steps = 0
+
+
+## Hides the small things when the planet is seen from far away.
+func set_detail(on: bool) -> void:
+	if on == _detail:
+		return
+	_detail = on
+	terrain.upload_pause = 0.25 if on else 1.0
+	if _trees:
+		_trees.visible = on
+	for p in people:
+		p.visible = on
+	for h in handymen:
+		h.visible = on
 
 
 # --- Economy ---
 
-func count(kind: Balance.Kind, only_built := true) -> int:
+## Adds up what all buildings do. Call after anything changes.
+func recount() -> void:
+	for key: String in SHARED:
+		totals[key] = 0.0
+	for b in buildings:
+		if b.is_active():
+			for key: String in b.stats:
+				if totals.has(key) and not (Balance.is_weapon(b.kind) and key == "energy") \
+						and not (b.kind == Balance.Kind.SHIELD and key == "energy"):
+					totals[key] += b.stats[key]
+	for key: String in CAPS:
+		totals[key] = minf(totals[key], CAPS[key])
+	var crews := soldiers() / Balance.CREW
+	for b in buildings:
+		b.toughness = 1.0 + totals.tough
+		if Balance.is_weapon(b.kind) and b.is_active():
+			b.manned = crews > 0
+			crews -= 1
+	_match_handymen()
+
+
+func count(kind: Balance.Kind, only_active := true) -> int:
 	var n := 0
 	for b in buildings:
-		if b.kind == kind and (b.is_built() or not only_built):
+		if b.kind == kind and (b.is_active() or not only_active):
 			n += 1
 	return n
 
 
 func people_capacity() -> int:
-	return Balance.BASE_PEOPLE + Balance.PEOPLE_PER_HOUSE * count(Balance.Kind.HOUSE)
+	return Balance.BASE_PEOPLE + int(totals.people)
 
 
-func ore_rate(diggers := -1) -> float:
-	if diggers < 0:
-		diggers = people.filter(func(p: Person) -> bool: return p.site == null).size()
-	return diggers * Balance.ORE_PER_PERSON * income
+func soldiers() -> int:
+	return Balance.FREE_SOLDIERS + int(totals.soldiers)
+
+
+func soldiers_used() -> int:
+	return (count(Balance.Kind.CANNON, false) + count(Balance.Kind.LASER, false)) * Balance.CREW
+
+
+func ore_rate() -> float:
+	return (population * Balance.ORE_PER_PERSON + totals.ore) * (1.0 + totals.ore_share) * income
 
 
 func energy_rate() -> float:
-	return (Balance.BASE_ENERGY_RATE + count(Balance.Kind.SOLAR) * Balance.SOLAR_ENERGY_RATE) * income
+	return (Balance.BASE_ENERGY_RATE + totals.energy) * storm * income
 
 
 # --- Building ---
 
-func can_afford(kind: Balance.Kind) -> bool:
-	return ore >= Balance.BUILDINGS[kind].cost
+func building_cost(kind: Balance.Kind) -> int:
+	return roundi(Balance.BUILDINGS[kind].cost * (1.0 + Balance.COST_GROWTH * count(kind, false)))
+
+
+## Why a building cannot be placed now, or "".
+func build_problem(kind: Balance.Kind) -> String:
+	if free_slots().is_empty():
+		return "Your planet is full"
+	if Balance.is_weapon(kind) and soldiers_used() + Balance.CREW > soldiers():
+		return "Not enough soldiers. Build a Military Base"
+	if ore < building_cost(kind):
+		return "Not enough ore yet"
+	return ""
 
 
 func free_slots() -> Array[int]:
@@ -103,10 +219,66 @@ func free_slots() -> Array[int]:
 
 
 func start_building(kind: Balance.Kind, slot: int) -> bool:
-	if hp <= 0.0 or not can_afford(kind) or _slot_used[slot] != null:
+	if hp <= 0.0 or build_problem(kind) != "" or _slot_used[slot] != null:
 		return false
-	ore -= Balance.BUILDINGS[kind].cost
+	ore -= building_cost(kind)
 	_add_building(kind, slot)
+	return true
+
+
+func upgrade_cost(b: Building, path: int) -> int:
+	return roundi(Upgrades.cost(b.kind, b.tiers, path) * price * (1.0 - totals.discount))
+
+
+## Why the next tier on a path cannot be bought now, or "".
+func upgrade_problem(b: Building, path: int) -> String:
+	if not b.is_active():
+		return "Not in use"
+	var why := Upgrades.blocked(b.tiers, path)
+	if why != "":
+		return why
+	if b.tiers[path] + 1 > tech[Balance.BUILDINGS[b.kind].field]:
+		return "Needs research"
+	var fx: Dictionary = Upgrades.next(b.kind, b.tiers, path)[2]
+	if fx.keys().all(func(key: String) -> bool: return CAPS.has(key) and totals[key] > CAPS[key] - 0.001):
+		return "Maximum reached"
+	if ore < upgrade_cost(b, path):
+		return "Not enough ore"
+	return ""
+
+
+func buy_upgrade(b: Building, path: int) -> bool:
+	if upgrade_problem(b, path) != "":
+		return false
+	ore -= upgrade_cost(b, path)
+	b.upgrade(path)
+	recount()
+	return true
+
+
+## Everything this building cost, used for dismantling and rebuilding.
+func value_of(b: Building) -> float:
+	return Balance.BUILDINGS[b.kind].cost + Upgrades.spent(b.kind, b.tiers) * price
+
+
+func sell_price(b: Building) -> int:
+	return roundi(value_of(b) * Balance.SELL_SHARE * (0.3 if b.ruined else 1.0))
+
+
+func rebuild_price(b: Building) -> int:
+	return roundi(value_of(b) * Balance.REBUILD_SHARE)
+
+
+func sell(b: Building) -> void:
+	ore += sell_price(b)
+	_remove_building(b)
+
+
+func rebuild(b: Building) -> bool:
+	if not b.ruined or ore < rebuild_price(b):
+		return false
+	ore -= rebuild_price(b)
+	b.start_rebuild()
 	return true
 
 
@@ -114,8 +286,8 @@ func _add_building(kind: Balance.Kind, slot: int) -> Building:
 	var b := Building.new()
 	var dir := terrain.slots[slot]
 	add_child(b)
-	b.setup(kind, slot, dir, palette)
 	b.basis = upright(dir)
+	b.setup(kind, slot, dir, reality)
 	b.position = dir * terrain.surface_radius(dir)
 	buildings.append(b)
 	_slot_used[slot] = b
@@ -137,10 +309,11 @@ func _build_site(site: Building, delta: float) -> void:
 		helper.site = site
 		assigned += 1
 	if working > 0:
-		site.work(working * delta)
+		site.work(working * delta * (1.0 + totals.build_speed))
 		if site.is_built():
-			_release_builders(site)
-			building_done.emit(site.kind)
+			_release(site)
+			recount()
+			building_done.emit(site)
 
 
 func _nearest_idle(dir: Vector3) -> Person:
@@ -151,169 +324,330 @@ func _nearest_idle(dir: Vector3) -> Person:
 	return best
 
 
-func _release_builders(site: Building) -> void:
+func _release(site: Building) -> void:
 	for p in people:
 		if p.site == site:
 			p.site = null
 			p.at_work = false
+	for h in handymen:
+		if h.site == site:
+			h.site = null
+			h.at_work = false
+
+
+func _remove_building(b: Building) -> void:
+	_release(b)
+	buildings.erase(b)
+	_slot_used[b.slot] = null
+	b.queue_free()
+	recount()
+
+
+# --- Repairs ---
+
+## The building a handyman should go to. Without `any`, only requests from the player count.
+func next_repair(who: Handyman, any: bool) -> Building:
+	var best: Building = null
+	var best_score := 0.0
+	for b in buildings:
+		if b.ruined or not b.is_built() or b.health >= (1.0 if b.wanted else 0.98) or (not any and not b.wanted):
+			continue
+		var taken := handymen.any(func(h: Handyman) -> bool: return h != who and h.site == b)
+		if taken:
+			continue
+		var score := 1.0 - b.health + (10.0 if b.wanted else 0.0)
+		if score > best_score:
+			best_score = score
+			best = b
+	return best
+
+
+func request_repair(b: Building) -> bool:
+	if handymen.is_empty() or b.ruined or b.health >= 1.0:
+		return false
+	b.wanted = true
+	return true
+
+
+func being_repaired(b: Building) -> bool:
+	return handymen.any(func(h: Handyman) -> bool: return h.site == b)
+
+
+func _match_handymen() -> void:
+	for h: Handyman in handymen.duplicate():
+		if not is_instance_valid(h.hut) or not h.hut in buildings or not h.hut.is_active():
+			handymen.erase(h)
+			h.queue_free()
+	for b in buildings:
+		if b.kind != Balance.Kind.WORKSHOP or not b.is_active():
+			continue
+		var here := handymen.filter(func(h: Handyman) -> bool: return h.hut == b).size()
+		while here < int(b.stats.men):
+			var h := Handyman.new()
+			h.hut = b
+			h.visible = _detail
+			add_child(h)
+			h.setup(self, beside(b.dir, random_dir()), _handyman_poses())
+			handymen.append(h)
+			here += 1
+
+
+# --- Research ---
+
+## Lab seconds needed for the next tier in a field, or 0 when everything is known.
+func research_time(field: String) -> float:
+	return Balance.RESEARCH.get(tech[field] + 1, 0.0) * price
+
+
+func start_research(field: String) -> bool:
+	if project != "" or totals.science <= 0.0 or research_time(field) <= 0.0:
+		return false
+	project = field
+	project_left = research_time(field)
+	return true
+
+
+func _finish_research() -> void:
+	tech[project] += 1
+	var field := project
+	project = ""
+	project_left = 0.0
+	research_done.emit(field, tech[field])
 
 
 # --- War ---
 
-func loaded_cannons() -> Array[Building]:
-	return buildings.filter(func(b: Building) -> bool: return b.is_loaded())
+func shot_energy(b: Building) -> float:
+	# Heavier shots need more energy.
+	var base: Dictionary = Upgrades.BASE[b.kind]
+	var power: float = b.stats.damage * b.stats.shots / (base.damage * base.shots)
+	return b.stats.energy * pow(power, Balance.SHOT_ENERGY_GROWTH) * (1.0 - totals.shot_saving)
 
 
-## Uses energy and returns the cannons that go off.
-func fire() -> Array[Building]:
-	var shots: Array[Building] = []
-	for c in loaded_cannons():
-		if energy < Balance.SHOT_ENERGY:
-			break
-		energy -= Balance.SHOT_ENERGY
-		c.fired()
-		shots.append(c)
-	return shots
+func loaded_weapons() -> Array[Building]:
+	return buildings.filter(func(b: Building) -> bool: return Balance.is_weapon(b.kind) and b.is_loaded())
 
 
-func aim_cannons(world_target: Vector3) -> void:
+## Pays for a shot and starts reloading. Returns false when it cannot fire.
+func fire(b: Building) -> bool:
+	var cost := shot_energy(b)
+	if not b.is_loaded() or energy < cost:
+		return false
+	energy -= cost
+	b.fired(b.stats.reload * (1.0 - totals.reload_cut) / surge)
+	return true
+
+
+## True when a chosen aim (not "anywhere") should be shown on this planet.
+func aim_marker_visible(where: Vector3) -> bool:
+	return in_play() and where != Vector3.ZERO
+
+
+func aim_weapons(world_target: Vector3) -> void:
 	var local := to_local(world_target)
 	for b in buildings:
 		b.aim_at(local)
 
 
-## Picks where an incoming shot will land, as a local direction.
-func pick_target() -> Vector3:
-	if not buildings.is_empty() and randf() < Balance.AIM_AT_BUILDING:
-		return buildings.pick_random().dir
-	return random_dir()
+func ready_domes() -> Array[Building]:
+	return buildings.filter(func(b: Building) -> bool:
+		return b.kind == Balance.Kind.SHIELD and b.is_active() and b.cooldown <= 0.0)
 
 
-func take_hit(dir: Vector3) -> void:
+func dome_energy(b: Building) -> float:
+	return b.stats.energy * (1.0 - totals.shield_saving)
+
+
+## Raises every dome that is ready and affordable. Returns how many went up.
+func raise_domes() -> int:
+	var raised := 0
+	for b in ready_domes():
+		if energy >= dome_energy(b):
+			energy -= dome_energy(b)
+			b.raise_dome()
+			raised += 1
+	return raised
+
+
+func dome_over(dir: Vector3) -> Building:
+	for b in buildings:
+		if b.kind == Balance.Kind.SHIELD and b.dome_up() and b.is_active() and b.dir.angle_to(dir) < b.dome_angle():
+			return b
+	return null
+
+
+## Where a shot lands: on the chosen spot, near it, or somewhere else entirely.
+func landing_spot(aim_dir: Vector3, accuracy: float) -> Vector3:
+	if randf() > accuracy:
+		return random_dir()
+	if aim_dir == Vector3.ZERO:
+		if buildings.is_empty():
+			return random_dir()
+		aim_dir = buildings.pick_random().dir
+	return (aim_dir + random_dir() * 0.05).normalized()
+
+
+## A shot arrives. Returns "blocked", "reflected" or "hit".
+func take_hit(dir: Vector3, shot: Dictionary) -> String:
 	if hp <= 0.0:
-		return
-	hp = maxf(0.0, hp - Balance.SHOT_DAMAGE)
-	struck.emit(to_global(dir * terrain.surface_radius(dir)))
-	terrain.add_crater(dir)
-	for t in _trees.duplicate():
-		var away: float = t.position.normalized().angle_to(dir)
-		if away < PlanetTerrain.CRATER_SIZE:
-			_trees.erase(t)
-			t.queue_free()
-	for b: Building in buildings.duplicate():
-		if b.dir.angle_to(dir) < PlanetTerrain.CRATER_SIZE:
-			b.damage()
-			b.position = b.dir * terrain.surface_radius(b.dir)
-			if b.hp <= 0:
-				_remove_building(b)
+		return "hit"
+	var damage: float = shot.damage
+	var dome := dome_over(dir)
+	if dome != null and shot.pierce < 1.0:
+		var through: float = damage * shot.pierce
+		var rest := dome.absorb(damage - through)
+		dome_struck.emit(to_global(dir * (Balance.PLANET_RADIUS + 0.9)))
+		if rest <= 0.0 and randf() < dome.stats.reflect:
+			return "reflected"
+		damage = through + rest
+		if damage < shot.damage * 0.12:
+			return "blocked"
+	hp = maxf(0.0, hp - damage * (1.0 - totals.armour))
+	energy = maxf(0.0, energy - shot.drain)
+	var crater := Balance.crater_size(damage, shot.crater)
+	struck.emit(to_global(dir * maxf(terrain.surface_radius(dir), Balance.PLANET_RADIUS)), crater)
+	if terrain.is_land(dir):
+		_scar(dir, crater)
+	for b in buildings.duplicate():
+		if b.dir.angle_to(dir) < 0.075 + crater * 0.7:
+			_hurt(b, damage * shot.raze * Balance.BUILDING_DAMAGE)
 	for p in people:
-		if p.dir.angle_to(dir) < 0.9:
+		if p.dir.angle_to(dir) < 0.7:
 			p.panic()
 	if hp <= 0.0:
 		died.emit()
+	return "hit"
 
 
-func _remove_building(b: Building) -> void:
-	_release_builders(b)
-	buildings.erase(b)
-	_slot_used[b.slot] = null
-	building_lost.emit(b.kind)
-	b.queue_free()
+func _hurt(b: Building, damage: float) -> void:
+	if not b.damage(damage):
+		return
+	_release(b)
+	recount()
+	building_ruined.emit(b)
+	if b.kind == Balance.Kind.REACTOR and not b.stats.has("safe"):
+		struck.emit(b.global_position, 0.3)
+		for other in buildings.duplicate():
+			if other != b and other.dir.angle_to(b.dir) < Balance.MELTDOWN:
+				_hurt(other, Balance.MELTDOWN_DAMAGE * (1.0 + b.best_tier()))
+
+
+func _scar(dir: Vector3, size: float) -> void:
+	# Leave the ground under buildings flat enough to stand on.
+	for s in terrain.slots:
+		if s.angle_to(dir) < size + 0.05:
+			size = maxf(0.03, size * 0.6)
+			break
+	terrain.add_crater(dir, size)
+	for b in buildings:
+		if b.dir.angle_to(dir) < 0.3:
+			b.position = b.dir * terrain.surface_radius(b.dir)
+	_fell_trees(dir, size)
+
+
+func _fell_trees(dir: Vector3, size: float) -> void:
+	if _trees:
+		for i in _tree_dirs.size():
+			if _tree_dirs[i].angle_to(dir) < size * 1.3:
+				_trees.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.001), Vector3.ZERO))
 
 
 # --- People ---
 
-func _grow(delta: float) -> void:
-	_spawn_timer -= delta
-	if _spawn_timer > 0.0:
-		return
-	_spawn_timer = 1.2
-	if people.size() < people_capacity():
+func _match_people() -> void:
+	var wanted := mini(int(population), Balance.VISIBLE_PEOPLE)
+	while people.size() < wanted:
 		var homes := buildings.filter(func(b: Building) -> bool:
-			return b.kind == Balance.Kind.HOUSE and b.is_built())
+			return b.kind == Balance.Kind.HOUSE and b.is_active())
 		var origin: Vector3 = random_dir() if homes.is_empty() else homes.pick_random().dir
-		_add_person(beside(origin, random_dir()))
-	elif people.size() > people_capacity():
+		var p := Person.new()
+		p.visible = _detail
+		add_child(p)
+		p.setup(self, beside(origin, random_dir()), _poses(people.size()))
+		people.append(p)
+	while people.size() > wanted:
 		var gone: Person = people.pop_back()
 		gone.queue_free()
 
 
-func _add_person(dir: Vector3) -> void:
-	var p := Person.new()
-	add_child(p)
-	p.setup(self, dir, _looks.pick_random())
-	people.append(p)
+## The meshes of one inhabitant: left leg first, standing, right leg first.
+func _poses(number: int) -> Array[ArrayMesh]:
+	var poses: Array[ArrayMesh] = []
+	if PlanetTerrain.blind:
+		return poses
+	const ROLES := [Models.Role.CIVILIAN, Models.Role.WORKER, Models.Role.SOLDIER, Models.Role.CIVILIAN, Models.Role.SCIENTIST]
+	var suit: Color = palette.suits[number % palette.suits.size()]
+	var skin: Color = palette.skin
+	# People do not all look the same.
+	skin = [skin, skin.darkened(0.42), skin.lightened(0.18), skin.darkened(0.22)][number * 7 % 4]
+	for step in [-1, 0, 1]:
+		poses.append(Models.person(suit, skin, ROLES[number % ROLES.size()], number * 3 + 1, step))
+	return poses
+
+
+func _handyman_poses() -> Array[ArrayMesh]:
+	var poses: Array[ArrayMesh] = []
+	if not PlanetTerrain.blind:
+		for step in [-1, 0, 1]:
+			poses.append(Models.handyman(palette.skin, step))
+	return poses
 
 
 ## A spot at the edge of a building, on the side of `from`.
-func beside(center: Vector3, from: Vector3) -> Vector3:
+static func beside(center: Vector3, from: Vector3) -> Vector3:
 	var side := from - center * from.dot(center)
 	if side.length_squared() < 0.0001:
 		side = center.cross(Vector3.RIGHT if absf(center.x) < 0.9 else Vector3.UP)
-	return (center + side.normalized() * 0.2).normalized()
+	return (center + side.normalized() * 0.115).normalized()
 
 
 func random_walk_target(from: Vector3) -> Vector3:
-	for attempt in 10:
-		var to := (from + random_dir() * randf_range(0.15, 0.6)).normalized()
+	for attempt in 8:
+		var to := (from + random_dir() * randf_range(0.08, 0.4)).normalized()
 		if _is_dry(from, to) and _is_clear(to):
 			return to
 	return from
 
 
 func _is_dry(from: Vector3, to: Vector3) -> bool:
-	for i in 5:
-		if not terrain.is_land(from.lerp(to, (i + 1) / 5.0).normalized()):
+	for i in 4:
+		if not terrain.is_land(from.lerp(to, (i + 1) / 4.0).normalized()):
 			return false
 	return true
 
 
 func _is_clear(dir: Vector3) -> bool:
 	for b in buildings:
-		if b.dir.dot(dir) > cos(0.18):
+		if b.dir.dot(dir) > cos(0.11):
 			return false
 	return true
 
 
 # --- Looks ---
 
-func _add_air() -> void:
-	var air := MeshInstance3D.new()
-	var ball := SphereMesh.new()
-	ball.radius = Balance.PLANET_RADIUS * 1.17
-	ball.height = ball.radius * 2.0
-	ball.radial_segments = 48
-	ball.rings = 24
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://shaders/air.gdshader")
-	mat.set_shader_parameter("tint", palette.air)
-	air.mesh = ball
-	air.material_override = mat
-	air.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(air)
-
-
 func _plant_trees() -> void:
-	var look := Models.tree(palette)
-	for attempt in 220:
-		if _trees.size() >= 34:
+	_trees = MultiMeshInstance3D.new()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = Models.tree(reality)
+	for attempt in 4200:
+		if _tree_dirs.size() >= 620:
 			break
 		var dir := random_dir()
-		if not terrain.is_land(dir):
+		if not terrain.is_land(dir) or not terrain.is_wild(dir):
 			continue
-		var clear := true
-		for s in terrain.slots:
-			if s.dot(dir) > cos(0.24):
-				clear = false
-				break
-		if not clear:
+		if terrain.slots.any(func(s: Vector3) -> bool: return s.dot(dir) > cos(0.135)):
 			continue
-		var t := MeshInstance3D.new()
-		t.mesh = look
-		add_child(t)
-		t.basis = upright(dir).scaled(Vector3.ONE * randf_range(0.8, 1.35))
-		t.position = dir * terrain.surface_radius(dir)
-		_trees.append(t)
+		if terrain.surface_radius(dir) < Balance.PLANET_RADIUS + 0.22:
+			_tree_dirs.append(dir)
+	mm.instance_count = _tree_dirs.size()
+	for i in _tree_dirs.size():
+		var dir := _tree_dirs[i]
+		mm.set_instance_transform(i, Transform3D(
+			(upright(dir) * Basis(Vector3.UP, randf() * TAU)).scaled(Vector3.ONE * randf_range(0.5, 1.05)),
+			dir * terrain.surface_radius(dir)))
+	_trees.multimesh = mm
+	add_child(_trees)
 
 
 func nearest_slot(dir: Vector3) -> int:
@@ -336,3 +670,43 @@ static func upright(dir: Vector3) -> Basis:
 	var ref := Vector3.UP if absf(dir.y) < 0.95 else Vector3.BACK
 	var x := ref.cross(dir).normalized()
 	return Basis(x, dir, x.cross(dir))
+
+
+# --- Saving ---
+
+func to_save() -> Dictionary:
+	var c := terrain.craters.map(func(a: Array) -> Array: return [a[0].x, a[0].y, a[0].z, a[1]])
+	var q := basis.get_rotation_quaternion()
+	return {"seed": world_seed, "arrived": arrived, "hp": hp, "max_hp": max_hp, "ore": ore, "energy": energy, "population": population,
+		"income": income, "price": price, "tech": tech, "project": project, "project_left": project_left,
+		"target": target.index if target else -1, "aim": [aim.x, aim.y, aim.z], "auto_fire": auto_fire,
+		"craters": c, "turn": [q.x, q.y, q.z, q.w],
+		"buildings": buildings.map(func(b: Building) -> Dictionary: return b.to_save())}
+
+
+## Call after setup(). The target is restored by War.
+func from_save(d: Dictionary) -> void:
+	arrived = d.arrived
+	max_hp = d.max_hp
+	hp = d.hp
+	ore = d.ore
+	energy = d.energy
+	income = d.income
+	price = d.price
+	for field: String in tech:
+		tech[field] = int(d.tech[field])
+	project = d.project
+	project_left = d.project_left
+	aim = Vector3(d.aim[0], d.aim[1], d.aim[2])
+	auto_fire = d.auto_fire
+	basis = Basis(Quaternion(d.turn[0], d.turn[1], d.turn[2], d.turn[3]).normalized())
+	var craters: Array[Array] = []
+	for c: Array in d.craters:
+		craters.append([Vector3(c[0], c[1], c[2]).normalized(), float(c[3])])
+		_fell_trees(craters[-1][0], craters[-1][1])
+	terrain.set_craters(craters)
+	for s: Dictionary in d.buildings:
+		_add_building(int(s.kind) as Balance.Kind, int(s.slot)).from_save(s)
+	recount()
+	population = d.population
+	_match_people()

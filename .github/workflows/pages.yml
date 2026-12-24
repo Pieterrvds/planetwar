@@ -60,8 +60,12 @@ jobs:
 
       - name: Test the game
         run: |
-          ~/godot/godot --headless --path . -s tests/restart_test.gd
-          ~/godot/godot --headless --path . -s tests/balance_test.gd
+          ~/godot/godot --headless --path . -s tests/match_test.gd
+          pids=()
+          for match in "0 1 4" "1 0 1" "1 1 2" "0 2 2"; do
+            ~/godot/godot --headless --path . -s tests/balance_test.gd -- $match & pids+=($!)
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
 
       - name: Build the web version
         run: |

@@ -1,41 +1,142 @@
 class_name Bot
 extends RefCounted
-## The computer opponent. Plays by the same rules as you.
+## A computer opponent. Plays by the same rules as you.
 
 ## The bot keeps its buildings roughly in this proportion.
-const MIX := {Balance.Kind.HOUSE: 1.0, Balance.Kind.SOLAR: 1.0, Balance.Kind.CANNON: 1.15}
+const MIX := {
+	Balance.Kind.HOUSE: 6.0, Balance.Kind.MINE: 5.0, Balance.Kind.SOLAR: 4.5, Balance.Kind.CANNON: 6.0,
+	Balance.Kind.LASER: 4.0, Balance.Kind.BASE: 2.6, Balance.Kind.LAB: 2.2, Balance.Kind.SHIELD: 3.0,
+	Balance.Kind.WORKSHOP: 1.4, Balance.Kind.WIND: 2.5, Balance.Kind.REACTOR: 1.3,
+}
 
 var planet: Planet
-var _build_wait := 4.0
+var pause := 1.0
+var focus := 0.5
+
+var _build_wait := 6.0
+var _target_wait := 0.0
 var _fire_wait := 0.0
+var _dome_wait := 0.0
+var _saving: Dictionary = {}
 
 
-func _init(own_planet: Planet) -> void:
-	planet = own_planet
+func _init(own: Planet, new_pause := 1.0, new_focus := 0.5) -> void:
+	planet = own
+	pause = new_pause
+	focus = new_focus
 
 
-## Returns true when the bot wants to fire.
-func tick(delta: float) -> bool:
+func tick(delta: float, war: War) -> void:
+	if not planet.alive():
+		return
 	_build_wait -= delta
-	if _build_wait <= 0.0:
-		var free := planet.free_slots()
-		var kind := _next_kind()
-		if not free.is_empty() and planet.can_afford(kind):
-			planet.start_building(kind, free.pick_random())
-			_build_wait = randf_range(Balance.BOT_BUILD_PAUSE.x, Balance.BOT_BUILD_PAUSE.y)
-	if planet.loaded_cannons().is_empty() or planet.energy < Balance.SHOT_ENERGY:
-		_fire_wait = randf_range(Balance.BOT_FIRE_PAUSE.x, Balance.BOT_FIRE_PAUSE.y)
-		return false
+	if _build_wait <= 0.0 and _spend():
+		_build_wait = randf_range(3.0, 8.0) * pause
+	if planet.project == "":
+		var open := planet.tech.keys().filter(func(f: String) -> bool: return planet.research_time(f) > 0.0)
+		if not open.is_empty():
+			open.shuffle()
+			open.sort_custom(func(a: String, b: String) -> bool: return planet.tech[a] < planet.tech[b])
+			planet.start_research(open[0])
+	if not planet.arrived:
+		return
+	_target_wait -= delta
+	if _target_wait <= 0.0 or planet.target == null or not planet.target.in_play():
+		_target_wait = randf_range(40.0, 90.0)
+		_pick_target(war)
 	_fire_wait -= delta
-	return _fire_wait <= 0.0
+	if _fire_wait <= 0.0:
+		_fire_wait = randf_range(0.2, 1.4) * pause
+		for w in planet.loaded_weapons():
+			if war.launch(planet, w):
+				break
+	_dome_wait -= delta
+	if _dome_wait <= 0.0:
+		_dome_wait = randf_range(1.0, 3.0) * pause
+		if war.incoming(planet) >= 3:
+			planet.raise_domes()
 
 
-func _next_kind() -> Balance.Kind:
-	var best := Balance.Kind.SOLAR
+func _pick_target(war: War) -> void:
+	var others := war.planets.filter(func(p: Planet) -> bool: return p != planet and p.in_play())
+	if others.is_empty():
+		return
+	planet.target = others.pick_random()
+	if randf() < focus and war.planets[0] in others:
+		planet.target = war.planets[0]
+	planet.aim = Vector3.ZERO
+	if randf() < 0.5 and not planet.target.buildings.is_empty():
+		planet.aim = planet.target.buildings.pick_random().dir
+
+
+## Buys one thing. Returns false when it has to save up first.
+func _spend() -> bool:
+	for b in planet.buildings:
+		if b.ruined and planet.rebuild(b):
+			return true
+	if _saving.is_empty():
+		_saving = _next_wish()
+	if _saving.is_empty():
+		return false
+	var done := false
+	if _saving.has("kind"):
+		var free := planet.free_slots()
+		var kind: Balance.Kind = _saving.kind
+		done = not free.is_empty() and planet.start_building(kind, _slot_for(kind, free))
+		if not done and planet.build_problem(kind) != "Not enough ore yet":
+			_saving = {}
+	else:
+		var b: Building = _saving.building if is_instance_valid(_saving.building) else null
+		done = b != null and planet.buy_upgrade(b, _saving.path)
+		if not done and (b == null or planet.upgrade_problem(b, _saving.path) != "Not enough ore"):
+			_saving = {}
+	if done:
+		_saving = {}
+	return done
+
+
+func _next_wish() -> Dictionary:
+	var kind := next_kind()
+	var can_build := not planet.free_slots().is_empty()
+	var wishes: Array[Dictionary] = []
+	for b in planet.buildings:
+		for path in 3:
+			var why := planet.upgrade_problem(b, path)
+			if why == "" or why == "Not enough ore":
+				wishes.append({"building": b, "path": path, "cost": planet.upgrade_cost(b, path)})
+	wishes.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.cost < b.cost)
+	if can_build and (planet.buildings.size() < 9 or wishes.is_empty() or randf() < 0.5):
+		return {"kind": kind}
+	if wishes.is_empty():
+		return {}
+	return wishes[randi() % mini(6, wishes.size())]
+
+
+func _slot_for(kind: Balance.Kind, free: Array[int]) -> int:
+	if kind != Balance.Kind.SHIELD:
+		return free.pick_random()
+	# Put a dome where it covers the most.
+	var best := free[0]
+	var most := -1
+	for s in free:
+		var n := planet.buildings.filter(func(b: Building) -> bool:
+			return b.dir.angle_to(planet.terrain.slots[s]) < Balance.DOME).size()
+		if n > most:
+			most = n
+			best = s
+	return best
+
+
+func next_kind() -> Balance.Kind:
+	var best := Balance.Kind.MINE
 	var lowest := INF
-	for kind: Balance.Kind in [Balance.Kind.SOLAR, Balance.Kind.CANNON, Balance.Kind.HOUSE]:
-		var share: float = planet.count(kind, false) / MIX[kind]
+	for kind: Balance.Kind in [Balance.Kind.MINE, Balance.Kind.SOLAR, Balance.Kind.CANNON, Balance.Kind.HOUSE,
+			Balance.Kind.LAB, Balance.Kind.LASER, Balance.Kind.SHIELD, Balance.Kind.BASE, Balance.Kind.WORKSHOP,
+			Balance.Kind.WIND, Balance.Kind.REACTOR]:
+		var share: float = (planet.count(kind, false) + 0.5) / MIX[kind]
 		if share < lowest:
 			lowest = share
 			best = kind
+	if Balance.is_weapon(best) and planet.soldiers_used() + Balance.CREW > planet.soldiers():
+		return Balance.Kind.BASE
 	return best

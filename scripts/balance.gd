@@ -1,39 +1,117 @@
 class_name Balance
 extends RefCounted
-## Every number that decides how the game plays. Tweak these to change the feel.
+## The numbers that decide how the game plays. Upgrades live in upgrades.gd.
 
-enum Kind { HOUSE, SOLAR, CANNON }
+enum Kind { HOUSE, LAB, BASE, MINE, SOLAR, CANNON, LASER, SHIELD, WORKSHOP, WIND, REACTOR }
 
-## cost = ore needed, time = seconds of work for a single builder.
+## cost = ore for the first one, time = seconds of work for a single builder,
+## field = which research unlocks its higher tiers.
 const BUILDINGS := {
-	Kind.HOUSE: {"name": "House", "cost": 40, "time": 6.0, "info": "+3 people, who dig up ore"},
-	Kind.SOLAR: {"name": "Solar", "cost": 30, "time": 5.0, "info": "+1 energy every second"},
-	Kind.CANNON: {"name": "Cannon", "cost": 60, "time": 9.0, "info": "shoots at the enemy planet"},
+	Kind.HOUSE: {"name": "Habitat", "cost": 40, "time": 8.0, "hp": 90.0, "field": "construction",
+		"info": "Home for people. They dig up ore and construct buildings."},
+	Kind.LAB: {"name": "Lab", "cost": 110, "time": 14.0, "hp": 80.0, "field": "construction",
+		"info": "Scientists research the technology you need for tier 3 and higher."},
+	Kind.BASE: {"name": "Military Base", "cost": 90, "time": 12.0, "hp": 140.0, "field": "weapons",
+		"info": "Trains soldiers. Every cannon and laser needs 2 of them."},
+	Kind.MINE: {"name": "Mine", "cost": 60, "time": 9.0, "hp": 110.0, "field": "energy",
+		"info": "Digs up ore day and night."},
+	Kind.SOLAR: {"name": "Solar Array", "cost": 35, "time": 6.0, "hp": 60.0, "field": "energy",
+		"info": "Energy for weapons and shields."},
+	Kind.CANNON: {"name": "Cannon", "cost": 70, "time": 10.0, "hp": 120.0, "field": "weapons",
+		"info": "Heavy shells. Strong against buildings."},
+	Kind.LASER: {"name": "Laser", "cost": 120, "time": 12.0, "hp": 90.0, "field": "weapons",
+		"info": "Fast and precise. Burns partly through shields."},
+	Kind.SHIELD: {"name": "Shield Dome", "cost": 100, "time": 12.0, "hp": 100.0, "field": "energy",
+		"info": "Protects itself and every building close to it."},
+	Kind.WORKSHOP: {"name": "Handyman Hut", "cost": 50, "time": 7.0, "hp": 90.0, "field": "construction",
+		"info": "A handyman walks around and repairs damaged buildings."},
+	Kind.WIND: {"name": "Wind Turbine", "cost": 25, "time": 5.0, "hp": 70.0, "field": "energy",
+		"info": "Cheap energy. Helps with weather and work."},
+	Kind.REACTOR: {"name": "Reactor", "cost": 240, "time": 20.0, "hp": 150.0, "field": "energy",
+		"info": "A lot of energy, but it explodes when it is destroyed."},
 }
+## Every extra building of the same kind costs this much more.
+const COST_GROWTH := 0.16
+
+## How long the planets take to collide. Prices and planet strength grow along with it.
+## peace = minutes to build in silence before the first planet breaks through.
+const LENGTHS := [
+	{"name": "Quick", "minutes": 20.0, "peace": 2.0, "price": 0.4, "hp": 0.22, "bots": 0.6, "text": "20 minutes"},
+	{"name": "Standard", "minutes": 60.0, "peace": 4.0, "price": 1.0, "hp": 1.0, "bots": 1.0, "text": "1 hour"},
+	{"name": "Epic", "minutes": 180.0, "peace": 6.0, "price": 2.2, "hp": 7.0, "bots": 1.0, "text": "3 hours"},
+]
+
+## income = how fast the bots earn, pause = how long they hesitate, focus = how often they pick you.
+const DIFFICULTIES := [
+	{"name": "Easy", "income": 0.4, "pause": 3.0, "focus": 0.2},
+	{"name": "Normal", "income": 0.8, "pause": 1.2, "focus": 0.45},
+	{"name": "Hard", "income": 1.0, "pause": 0.7, "focus": 0.6},
+]
+
+## The second enemy breaks through after this share of the war.
+const SECOND_BREACH := 0.12
 
 const PLANET_RADIUS := 3.0
-const PLANET_HP := 100.0
-const BUILDING_HP := 2
+const PLANET_HP := 42000.0
 
-const START_ORE := 100.0
-const START_ENERGY := 20.0
+const START_ORE := 160.0
+const START_ENERGY := 25.0
 const BASE_ENERGY_RATE := 0.4
-const SOLAR_ENERGY_RATE := 1.0
-const ORE_PER_PERSON := 0.35
+const ORE_PER_PERSON := 0.18
 
 const BASE_PEOPLE := 3
-const PEOPLE_PER_HOUSE := 3
+const VISIBLE_PEOPLE := 26
 const BUILDERS_PER_SITE := 2
-const WALK_SPEED := 0.55
+const WALK_SPEED := 0.4
 
-const SHOT_ENERGY := 8.0
-const SHOT_DAMAGE := 2.5
-const SHOT_FLIGHT_TIME := 3.2
-const RELOAD_TIME := 8.0
-## Chance that a shot is aimed at a building instead of open ground.
-const AIM_AT_BUILDING := 0.35
+const FREE_SOLDIERS := 4
+## 0 = upgraded weapons use no extra energy, 1 = energy grows as fast as the damage.
+const SHOT_ENERGY_GROWTH := 0.55
+const CREW := 2
 
-## The bot. Lower income and longer pauses make it easier to beat.
-const BOT_INCOME := 0.8
-const BOT_BUILD_PAUSE := Vector2(3.0, 7.0)
-const BOT_FIRE_PAUSE := Vector2(1.0, 5.0)
+## Research time in lab seconds for tiers 3, 4 and 5.
+const FIELDS := {"weapons": "Weapons", "energy": "Energy", "construction": "Construction"}
+const RESEARCH := {3: 100.0, 4: 420.0, 5: 1300.0}
+
+const FLIGHT_TIME := Vector2(5.0, 1.6)  # far away, close by
+## Damage and precision grow as the planets close in.
+const RANGE_DAMAGE := Vector2(0.6, 1.6)
+## Buildings suffer more than the planet itself.
+const BUILDING_DAMAGE := 1.8
+const RANGE_ACCURACY := Vector2(0.8, 1.4)
+## Size of a Shield Dome, as an angle on the planet.
+const DOME := 0.55
+## A destroyed reactor damages everything within this angle.
+const MELTDOWN := 0.5
+const MELTDOWN_DAMAGE := 90.0
+
+## Part of the price you get back when you dismantle, or pay to rebuild a ruin.
+const SELL_SHARE := 0.6
+const REBUILD_SHARE := 0.3
+
+const ASTEROID_PAUSE := Vector2(22.0, 45.0)
+const ASTEROID_ORE := 25.0
+const ASTEROID_INCOME_SECONDS := 9.0
+const ASTEROID_DAMAGE := 60.0
+const EVENT_PAUSE := Vector2(95.0, 170.0)
+const EVENT_TIME := 25.0
+
+## Names of the stages, with the share of the time at which they begin.
+const PHASES := [[0.0, "Distant"], [0.3, "Approaching"], [0.6, "Overlapping"], [0.85, "Final hours"]]
+
+
+static func phase(closeness: float) -> int:
+	var now := 0
+	for i in PHASES.size():
+		if closeness >= PHASES[i][0]:
+			now = i
+	return now
+
+
+static func is_weapon(kind: Kind) -> bool:
+	return kind == Kind.CANNON or kind == Kind.LASER
+
+
+## How big a hole a hit makes, as an angle on the planet. Small bombs leave small pits.
+static func crater_size(damage: float, shape: float) -> float:
+	return clampf(0.022 * pow(damage, 0.42) * shape, 0.03, 0.34)
