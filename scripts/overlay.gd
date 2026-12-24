@@ -37,12 +37,15 @@ func _draw() -> void:
 	if war == null or camera == null or war.planets.is_empty():
 		return
 	if camera.view == ViewCamera.View.PLANET and camera.focus != null and camera.focus.in_play():
+		_draw_domes(camera.focus)
+		_draw_selected(camera.focus)
 		_draw_health(camera.focus)
 	if camera.view == ViewCamera.View.MAP:
 		_draw_names()
 	if camera.view != ViewCamera.View.CINEMA:
 		_draw_target()
 		_draw_asteroids()
+		_draw_nukes()
 	for f in _floats:
 		var fade := clampf(3.0 - f.age * 2.0, 0.0, 1.0)
 		_write(f.at + Vector2(0, -70.0 * f.age), f.text, 34, Color(f.color, fade))
@@ -72,6 +75,41 @@ func _draw_health(planet: Planet) -> void:
 		else:
 			frame.size.x *= b.health
 			draw_rect(frame, Ui.health_color(b.health))
+			if planet.being_repaired(b) and planet == war.player():
+				_write(at + Vector2(0, -8), Ui.clock(planet.repair_time(b)), 21, Ui.GREEN)
+			elif b.wanted:
+				_write(at + Vector2(0, -8), "...", 21, Ui.GREEN)
+
+
+## The ground a selected Shield Dome protects, and how much more the next upgrade would cover.
+func _draw_domes(planet: Planet) -> void:
+	if selected == null or not is_instance_valid(selected) or selected.kind != Balance.Kind.SHIELD or not selected in planet.buildings:
+		return
+	var now := selected.dome_angle()
+	_draw_circle_on(planet, selected.dir, now, Color(Ui.TEXT, 0.95), 4.0, false)
+	if Upgrades.blocked(selected.tiers, 2) == "":
+		var tiers: Array = selected.tiers.duplicate()
+		tiers[2] += 1
+		var then := Building.dome_size(Upgrades.stats(selected.kind, tiers))
+		if then > now + 0.001:
+			_draw_circle_on(planet, selected.dir, then, Upgrades.COLORS[2], 4.0, true)
+
+
+func _draw_circle_on(planet: Planet, dir: Vector3, angle: float, color: Color, width: float, dashed: bool) -> void:
+	var side := dir.cross(Vector3.RIGHT if absf(dir.x) < 0.9 else Vector3.UP).normalized()
+	var edge := dir.rotated(side, angle)
+	var last := Vector2.INF
+	for i in 97:
+		var way := edge.rotated(dir, TAU * i / 96.0)
+		var at := planet.to_global(way * (Balance.PLANET_RADIUS + 0.12))
+		if not faces_us(planet, at, 0.02) or camera.is_position_behind(at):
+			last = Vector2.INF
+			continue
+		var spot := camera.unproject_position(at)
+		if last != Vector2.INF and not (dashed and i % 4 < 2):
+			draw_line(last, spot, Color(0, 0, 0, 0.45), width + 3.0, true)
+			draw_line(last, spot, color, width, true)
+		last = spot
 
 
 func _draw_names() -> void:
@@ -118,6 +156,31 @@ func _draw_target() -> void:
 		draw_arc(c, radius, turn + i * PI / 2 + 0.25, turn + (i + 1) * PI / 2 - 0.25, 12, Color(Ui.RED, 0.85), 3.0, true)
 	if radius < 40.0:
 		draw_circle(c, 4, Ui.RED)
+
+
+## Everybody can see a nuclear missile coming, with the seconds that are left.
+func _draw_nukes() -> void:
+	for s in war.shots:
+		if not s.is_nuke() or camera.is_position_behind(s.global_position):
+			continue
+		var c := camera.unproject_position(s.global_position)
+		var r := maxf(26.0, camera.unproject_position(s.global_position + camera.basis.x * 0.7).distance_to(c))
+		var danger := s.target == war.player()
+		var color := Color(Ui.RED if danger else Color("ffd21f"), 0.65 + 0.35 * sin(pulse * 8.0))
+		for i in 3:
+			draw_arc(c, r, pulse + TAU * i / 3.0, pulse + TAU * i / 3.0 + 1.4, 12, color, 4.0, true)
+		_write(c + Vector2(0, r + 30), Ui.clock(s.seconds_left()), 28, Ui.RED if danger else Color("ffd21f"))
+
+
+## A bright ring and a name, so you see at once which building you picked.
+func _draw_selected(planet: Planet) -> void:
+	if selected == null or not is_instance_valid(selected) or not selected in planet.buildings or not faces_us(planet, selected.global_position):
+		return
+	var c := camera.unproject_position(selected.global_position)
+	var r := clampf(640.0 / camera.zoom, 40.0, 120.0) * (1.0 + 0.06 * sin(pulse * 5.0))
+	for i in 4:
+		draw_arc(c, r, pulse * 0.8 + i * PI / 2 + 0.2, pulse * 0.8 + (i + 1) * PI / 2 - 0.2, 14, Ui.TEXT, 4.0, true)
+	_write(c + Vector2(0, r + 26), selected.title(), 25, Ui.TEXT)
 
 
 func _draw_asteroids() -> void:

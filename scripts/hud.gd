@@ -8,7 +8,10 @@ signal shield_pressed
 signal fire_pressed
 signal auto_pressed
 signal map_pressed
-signal speed_pressed
+signal speed_chosen(speed: float)
+signal handymen_pressed
+signal list_pressed
+signal launch_pressed
 signal pause_pressed
 signal skip_pressed
 signal anywhere_pressed
@@ -16,6 +19,8 @@ signal anywhere_pressed
 var overlay := Overlay.new()
 var build_sheet := BuildSheet.new()
 var building_sheet := BuildingSheet.new()
+var handyman_sheet := HandymanSheet.new()
+var list_sheet := ListSheet.new()
 var menus := Menus.new()
 var lotte := Lotte.new()
 
@@ -24,6 +29,12 @@ var _game := Control.new()
 var _chips: Array[Dictionary] = []
 var _numbers := {}
 var _speed: Button
+var _speeds: HBoxContainer
+var _speed_buttons := {}
+var _handy: Button
+var _handy_icon := Icon.new("handyman", 44)
+var _handy_text: Label
+var _handy_damage: Label
 var _clock: Label
 var _clock_bar: ProgressBar
 var _skip: Button
@@ -34,6 +45,10 @@ var _actions := {}
 var _bottom: HBoxContainer
 var _target_panel: PanelContainer
 var _target_text: Label
+var _lower: VBoxContainer
+var _launch: Button
+var _launch_armed := 0.0
+var _flash := ColorRect.new()
 
 
 func _ready() -> void:
@@ -50,7 +65,8 @@ func _ready() -> void:
 	_build_top()
 	_build_bottom()
 	_game.add_child(lotte)
-	for sheet: Control in [build_sheet, building_sheet]:
+	handyman_sheet.picture = build_sheet.picture
+	for sheet: Control in _sheets():
 		_game.add_child(sheet)
 		sheet.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 		sheet.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -58,44 +74,73 @@ func _ready() -> void:
 		sheet.offset_right = -12
 		sheet.offset_bottom = -14
 		sheet.hide()
+	_flash.color = Color(1, 1, 1, 0)
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_flash)
+	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.add_child(menus)
 	_keep_clear_of_notch()
 	get_viewport().size_changed.connect(_keep_clear_of_notch)
 
 
+func _sheets() -> Array[Control]:
+	return [build_sheet, building_sheet, handyman_sheet, list_sheet]
+
+
 # --- Called by the game ---
 
-func refresh(delta: float, war: War, camera: ViewCamera, speed: int, placing: bool) -> void:
+## Every match has other enemies. Gives the buttons at the top their names and colours.
+func meet(planets: Array[Planet]) -> void:
+	for i in _chips.size():
+		var accent: Color = planets[i].palette.accent
+		_chips[i].name.add_theme_color_override("font_color", accent)
+		_chips[i].bar.add_theme_stylebox_override("fill", Ui.box(accent, accent, 3, 0))
+
+
+func refresh(delta: float, war: War, camera: ViewCamera, speed: float, placing: bool) -> void:
 	var p := war.player()
 	for i in _chips.size():
 		_refresh_chip(_chips[i], war.planets[i], camera, war)
 	_numbers.ore.text = "%s  +%s" % [Ui.number(p.ore), _rate(p.ore_rate())]
 	_numbers.energy.text = "%s  +%s" % [Ui.number(p.energy), _rate(p.energy_rate())]
 	_numbers.soldiers.text = "%d/%d" % [p.soldiers_used(), p.soldiers()]
-	_speed.text = "%dx" % speed
+	_refresh_speed(speed)
+	_refresh_handymen(p)
 	_refresh_clock(war)
 	var home := camera.view == ViewCamera.View.PLANET and camera.focus == p
 	_label_action("main", "BUILD" if home else "HOME", "build" if home else "home", true)
 	var domes := p.count(Balance.Kind.SHIELD)
 	var ready := p.ready_domes().size()
+	_label_action("find", "FIND", "find", true)
 	_label_action("shield", "SHIELD" if domes == 0 or ready > 0 else _dome_wait(p), "shield", ready > 0, p.buildings.any(
 		func(b: Building) -> bool: return b.dome_up()))
 	_label_action("fire", "FIRE", "fire", not p.loaded_weapons().is_empty() and p.target != null)
 	_label_action("auto", "AUTO ON" if p.auto_fire else "AUTO OFF", "auto", true, p.auto_fire)
 	_label_action("map", "MAP", "map", true, camera.view == ViewCamera.View.MAP)
-	var sheet := build_sheet.visible or building_sheet.visible
+	var sheet := sheet_open()
 	_bottom.visible = not sheet
 	if build_sheet.visible:
 		build_sheet.refresh(p)
 	if building_sheet.visible:
 		building_sheet.refresh(p)
+	if handyman_sheet.visible:
+		handyman_sheet.refresh(p)
+	if list_sheet.visible:
+		list_sheet.refresh(p)
 	var enemy := camera.focus if camera.view == ViewCamera.View.PLANET and camera.focus != p else null
 	_target_panel.visible = enemy != null and enemy.in_play()
 	if _target_panel.visible:
 		_target_text.text = _target_line(p, enemy)
-	lotte.lift = _target_panel.size.y + 10.0 if _target_panel.visible else 0.0
+	_launch_armed = maxf(0.0, _launch_armed - delta)
+	_launch.visible = not p.ready_missiles().is_empty()
+	if _launch.visible:
+		_launch.text = "Tap again to launch!" if _launch_armed > 0.0 else ("LAUNCH NUKE AT %s" % String(p.target.palette.name).to_upper()
+			if p.target else "NUCLEAR MISSILE READY")
+	_lower.visible = not sheet
+	_lower.offset_top = _lower.offset_bottom
+	lotte.lift = _lower.size.y + 10.0 if _lower.visible and (_launch.visible or _target_panel.visible) else 0.0
 	lotte.tick(delta, sheet or placing)
-	for s: Control in [build_sheet, building_sheet]:
+	for s in _sheets():
 		# Shrink again when a row disappeared.
 		s.offset_top = s.offset_bottom
 	_message_time -= delta
@@ -115,16 +160,50 @@ func show_game(on: bool) -> void:
 
 
 func close_sheets() -> void:
-	build_sheet.hide()
-	building_sheet.hide()
+	for s in _sheets():
+		s.hide()
+	_speeds.hide()
 	overlay.selected = null
 
 
 func sheet_open() -> bool:
-	return build_sheet.visible or building_sheet.visible
+	return _sheets().any(func(s: Control) -> bool: return s.visible)
 
 
 # --- Refreshing ---
+
+static func speed_name(speed: float) -> String:
+	return "%dx" % int(speed) if speed >= 1.0 else ("0.5x" if speed == 0.5 else "0.25x")
+
+
+func _refresh_speed(speed: float) -> void:
+	_speed.text = speed_name(speed)
+	var edge := Ui.BLUE if speed < 1.0 else (Ui.GOLD if speed > 1.0 else Ui.EDGE)
+	if _speed.get_meta("edge", Color.BLACK) != edge:
+		_speed.set_meta("edge", edge)
+		Ui.style(_speed, edge)
+		for value: float in _speed_buttons:
+			Ui.style(_speed_buttons[value], edge if value == speed and edge != Ui.EDGE else (Ui.TEXT if value == speed else Ui.EDGE),
+				Color("12405c") if value == speed else Ui.GLASS)
+
+
+func _refresh_handymen(p: Planet) -> void:
+	var men := p.handymen.size()
+	var free := p.free_handymen()
+	var broken := p.damaged().size()
+	var color := Ui.RED if men == 0 else (Ui.GREEN if free > 0 else Ui.GOLD)
+	_handy_text.text = "NONE" if men == 0 else "%d/%d free" % [free, men]
+	_handy_text.modulate = color
+	_handy_damage.text = "%d damaged" % broken if broken > 0 else "all fine"
+	_handy_damage.modulate = Ui.RED if broken > 0 else Ui.DIM
+	var edge := color if broken > 0 or men == 0 else Ui.EDGE
+	if _handy_icon.color != color:
+		_handy_icon.color = color
+		_handy_icon.queue_redraw()
+	if _handy.get_meta("edge", Color.BLACK) != edge:
+		_handy.set_meta("edge", edge)
+		Ui.style(_handy, edge)
+
 
 func _rate(n: float) -> String:
 	return Ui.number(n) if n >= 100.0 else "%.1f" % n
@@ -175,12 +254,15 @@ func _dome_wait(p: Planet) -> String:
 
 
 func _target_line(p: Planet, enemy: Planet) -> String:
-	var weapons := enemy.count(Balance.Kind.CANNON) + enemy.count(Balance.Kind.LASER)
-	var line := "%d buildings, %d weapons, %d domes\n" % [enemy.buildings.size(), weapons, enemy.count(Balance.Kind.SHIELD)]
+	var guns := enemy.count(Balance.Kind.CANNON) + enemy.count(Balance.Kind.LASER)
+	var line := "%s\n%d buildings, %d guns, %d ships, %d domes\n" % [enemy.palette.trait, enemy.buildings.size(), guns,
+		enemy.count(Balance.Kind.SHIP), enemy.count(Balance.Kind.SHIELD)]
 	if p.target != enemy:
 		return line + "Tap a spot to fire here"
 	if p.aim == Vector3.ZERO:
 		return line + "Firing at anything. Tap a spot to aim"
+	if p.prey != null and is_instance_valid(p.prey):
+		return line + "Following a Warship, health %d%%" % ceili(p.prey.health * 100.0)
 	for b in enemy.buildings:
 		if b.dir.angle_to(p.aim) < 0.1:
 			return line + ("Aiming at the ruins of a %s" % b.title() if b.ruined
@@ -198,7 +280,7 @@ func _build_top() -> void:
 	box.offset_top = 14
 
 	var planets := Ui.row(box, 8)
-	for i in Reality.ALL.size():
+	for i in War.START.size():
 		var b := Button.new()
 		Ui.style(b)
 		b.custom_minimum_size.y = 62
@@ -208,10 +290,10 @@ func _build_top() -> void:
 		var inner := Ui.column(b, 3)
 		inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 8)
 		var line := Ui.row(inner, 4)
-		var name_label := Ui.label(line, "", 23, Reality.ALL[i].accent, true)
+		var name_label := Ui.label(line, "", 23, Ui.TEXT, true)
 		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var share := Ui.label(line, "", 23)
-		var health := Ui.bar(inner, 9, Reality.ALL[i].accent)
+		var health := Ui.bar(inner, 9, Color.WHITE)
 		_chips.append({"button": b, "name": name_label, "share": share, "bar": health})
 
 	var stock := Ui.row(box, 8)
@@ -223,15 +305,30 @@ func _build_top() -> void:
 		var line := Ui.row(pill, 6)
 		line.add_child(Icon.new(kind, 28))
 		_numbers[kind] = Ui.label(line, "0", 23)
-	_speed = Ui.button(stock, "1x", 25, speed_pressed.emit)
-	_speed.custom_minimum_size = Vector2(62, 54)
+	_speed = Ui.button(stock, "1x", 25, func() -> void:
+		Sound.play("click")
+		_speeds.visible = not _speeds.visible)
+	_speed.custom_minimum_size = Vector2(76, 54)
 	var pause := Ui.button(stock, "", 25, pause_pressed.emit)
 	pause.custom_minimum_size = Vector2(62, 54)
 	var bars := Icon.new("pause", 30)
 	pause.add_child(bars)
 	bars.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	var time := Ui.panel(box, Ui.GLASS, Ui.EDGE, 6)
+	# Appears when you tap the speed button: slow motion on the left, fast on the right.
+	_speeds = Ui.row(box, 8)
+	for value: float in [0.25, 0.5, 1.0, 2.0, 3.0]:
+		var b := Ui.button(_speeds, speed_name(value), 26, func() -> void:
+			speed_chosen.emit(value)
+			_speeds.hide())
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 64
+		_speed_buttons[value] = b
+	_speeds.hide()
+
+	var second := Ui.row(box, 8)
+	var time := Ui.panel(second, Ui.GLASS, Ui.EDGE, 6)
+	time.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	time.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var line := Ui.row(time, 10)
 	var middle := Ui.column(line, 3)
@@ -241,6 +338,18 @@ func _build_top() -> void:
 	_clock_bar = Ui.bar(middle, 7, Color.WHITE)
 	_skip = Ui.button(line, "I'M READY", 21, skip_pressed.emit, Ui.BLUE, Color("12405c"))
 	_skip.custom_minimum_size = Vector2(130, 50)
+	_handy = Button.new()
+	Ui.style(_handy)
+	_handy.custom_minimum_size = Vector2(172, 70)
+	_handy.pressed.connect(handymen_pressed.emit)
+	second.add_child(_handy)
+	var men := Ui.row(_handy, 6)
+	men.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 6)
+	men.add_child(_handy_icon)
+	var words := Ui.column(men, -9)
+	words.alignment = BoxContainer.ALIGNMENT_CENTER
+	_handy_text = Ui.label(words, "", 23, Color.WHITE, true)
+	_handy_damage = Ui.label(words, "", 18, Color.WHITE)
 
 	_message_box = Ui.panel(box, Color(0.02, 0.03, 0.05, 0.82), Color(0, 0, 0, 0), 9)
 	_message_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -256,22 +365,45 @@ func _build_bottom() -> void:
 	_bottom.offset_top = -138
 	_bottom.offset_bottom = -18
 	_action("main", main_pressed, Ui.BLUE, Color("12405c"))
+	_action("find", list_pressed, Ui.EDGE, Ui.GLASS)
 	_action("shield", shield_pressed, Ui.EDGE, Ui.GLASS)
 	_action("fire", fire_pressed, Ui.RED, Color("4a1712"))
 	_action("auto", auto_pressed, Ui.EDGE, Ui.GLASS)
 	_action("map", map_pressed, Ui.EDGE, Ui.GLASS)
 
-	_target_panel = Ui.panel(_game, Ui.GLASS, Ui.RED, 12)
-	_target_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	_target_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_target_panel.offset_left = 14
-	_target_panel.offset_right = -14
-	_target_panel.offset_bottom = -150
+	_lower = Ui.column(_game, 8)
+	_lower.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_lower.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_lower.offset_left = 14
+	_lower.offset_right = -14
+	_lower.offset_bottom = -150
+	_launch = Ui.button(_lower, "", 28, _on_launch, Color("ffd21f"), Color("6b1408"))
+	_launch.custom_minimum_size.y = 74
+	var atom := Icon.new("nuke", 50)
+	_launch.add_child(atom)
+	atom.position = Vector2(14, 12)
+	_target_panel = Ui.panel(_lower, Ui.GLASS, Ui.RED, 12)
 	var line := Ui.row(_target_panel, 10)
 	_target_text = Ui.label(line, "", 23)
 	_target_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var anywhere := Ui.button(line, "FIRE\nANYWHERE", 21, anywhere_pressed.emit, Ui.RED, Color("4a1712"))
 	anywhere.custom_minimum_size = Vector2(150, 70)
+
+
+## A missile this big deserves a second tap.
+func _on_launch() -> void:
+	if _launch_armed > 0.0:
+		_launch_armed = 0.0
+		launch_pressed.emit()
+	else:
+		_launch_armed = 3.0
+		Sound.play("click")
+
+
+## Fills the screen with white light for a moment.
+func flash(strength: float) -> void:
+	_flash.color = Color(1.0, 0.97, 0.88, strength)
+	create_tween().tween_property(_flash, "color:a", 0.0, 1.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 func _action(key: String, pressed: Signal, edge: Color, fill: Color) -> void:

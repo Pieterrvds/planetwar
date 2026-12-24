@@ -226,6 +226,11 @@ func _dent(r: float, dir: Vector3, crater: Array) -> float:
 		return r
 	var size: float = crater[1]
 	var d := acos(minf(dot, 1.0)) / size
+	if size >= 0.4 and r > Balance.PLANET_RADIUS:
+		# The bowl of a nuclear hit is wide and stays dry.
+		if d < 1.0:
+			return maxf(r - size * 0.6 * (1.0 - pow(d, 4.0)), Balance.PLANET_RADIUS + 0.02)
+		return r + (0.14 * sin((d - 1.0) / 0.5 * PI) if d < 1.5 else 0.0)
 	if d < 1.0:
 		return r - size * 0.85 * (1.0 - d * d)
 	if d < 1.5:

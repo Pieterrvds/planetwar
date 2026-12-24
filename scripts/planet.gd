@@ -44,6 +44,9 @@ var totals := {}
 var tech := {"weapons": 2, "energy": 2, "construction": 2}
 var project := ""
 var project_left := 0.0
+## The Lab has worked out how to build a nuclear missile.
+var nuclear := false
+var nukes_fired := 0
 
 ## What this planet fires at.
 var target: Planet
@@ -407,6 +410,60 @@ func request_repair(b: Building) -> bool:
 	return true
 
 
+## Could a handyman be sent there now?
+func can_request(b: Building) -> bool:
+	return b.is_active() and not b.is_ship() and b.health < 1.0 and not b.wanted and not being_repaired(b) and not handymen.is_empty()
+
+
+## Asks for every damaged building at once. Returns how many were added.
+func request_all_repairs() -> int:
+	var n := 0
+	for b in buildings:
+		if can_request(b) and request_repair(b):
+			n += 1
+	return n
+
+
+## Everything that needs attention, ruins first.
+func damaged() -> Array[Building]:
+	var list: Array[Building] = buildings.filter(func(b: Building) -> bool: return b.ruined)
+	list.append_array(buildings.filter(func(b: Building) -> bool: return b.is_active() and b.health < 0.995))
+	return list
+
+
+func free_handymen() -> int:
+	return handymen.filter(func(h: Handyman) -> bool: return h.site == null).size()
+
+
+func rebuild_all_price() -> int:
+	var sum := 0
+	for b in buildings:
+		if b.ruined:
+			sum += rebuild_price(b)
+	return sum
+
+
+## 1 for the building that is helped next, 0 when it is not waiting.
+func place_in_line(b: Building) -> int:
+	if not b.wanted or being_repaired(b):
+		return 0
+	var place := 1
+	for other in buildings:
+		if other != b and other.wanted and not other.ruined and not being_repaired(other) and other.health < b.health:
+			place += 1
+	return place
+
+
+## Seconds until a building is whole again, or 0 when nobody is working on it.
+func repair_time(b: Building) -> float:
+	if b.is_ship():
+		return (1.0 - b.health) * b.max_hp() / float(b.stats.mend)
+	for h in handymen:
+		if h.site == b:
+			return h.time_left()
+	return 0.0
+
+
 func being_repaired(b: Building) -> bool:
 	return handymen.any(func(h: Handyman) -> bool: return h.site == b)
 
@@ -446,11 +503,82 @@ func start_research(field: String) -> bool:
 
 
 func _finish_research() -> void:
+	if project == NUCLEAR:
+		project = ""
+		project_left = 0.0
+		nuclear = true
+		research_done.emit(NUCLEAR, 0)
+		return
 	tech[project] += 1
 	var field := project
 	project = ""
 	project_left = 0.0
 	research_done.emit(field, tech[field])
+
+
+# --- The nuclear missile ---
+
+const NUCLEAR := "nuclear"
+
+
+func nuclear_research_price() -> int:
+	return roundi(Balance.NUKE.research_ore * price)
+
+
+func missile_price() -> int:
+	return roundi(Balance.NUKE.ore * price * pow(Balance.NUKE.growth, nukes_fired))
+
+
+## Why this Lab cannot start on nuclear weapons, or "".
+func nuclear_problem(lab: Building) -> String:
+	if nuclear:
+		return "Done"
+	if project == NUCLEAR:
+		return "Busy"
+	if not lab.is_active() or lab.tiers[Balance.NUKE.path] < Balance.NUKE.tier:
+		return "Needs Ballistics tier %d" % Balance.NUKE.tier
+	if project != "":
+		return "The Lab is busy"
+	if ore < nuclear_research_price():
+		return "Not enough ore"
+	return ""
+
+
+func start_nuclear(lab: Building) -> bool:
+	if nuclear_problem(lab) != "":
+		return false
+	ore -= nuclear_research_price()
+	project = NUCLEAR
+	project_left = Balance.NUKE.research * price
+	return true
+
+
+## Why this base cannot start building a missile, or "".
+func missile_problem(base: Building) -> String:
+	if not base.has_silo():
+		return "Needs Weapons Factory tier %d" % Balance.NUKE.tier
+	if not nuclear:
+		return "A Lab must finish the nuclear program first"
+	if base.warhead >= 0.0:
+		return "Busy"
+	if ore < missile_price():
+		return "Not enough ore"
+	if energy < Balance.NUKE.energy:
+		return "Not enough energy"
+	return ""
+
+
+func order_missile(base: Building) -> bool:
+	if missile_problem(base) != "":
+		return false
+	ore -= missile_price()
+	energy -= Balance.NUKE.energy
+	base.warhead = 0.0
+	return true
+
+
+func ready_missiles() -> Array[Building]:
+	return buildings.filter(func(b: Building) -> bool: return b.has_missile())
 
 
 # --- War ---
@@ -551,19 +679,28 @@ func take_hit(dir: Vector3, shot: Dictionary) -> String:
 		var through: float = damage * shot.pierce
 		var rest := dome.absorb(damage - through)
 		dome_struck.emit(to_global(dir * (Balance.PLANET_RADIUS + 0.9)))
-		if rest <= 0.0 and randf() < dome.stats.reflect:
+		if rest <= 0.0 and not shot.has("nuke") and randf() < dome.stats.reflect:
 			return "reflected"
 		damage = through + rest
 		if damage < shot.damage * 0.12:
 			return "blocked"
 	hp = maxf(0.0, hp - damage * (1.0 - totals.armour))
 	energy = maxf(0.0, energy - shot.drain)
+	var nuke := shot.has("nuke")
 	var crater := Balance.crater_size(damage, shot.crater)
+	if nuke:
+		# A dome makes the hole smaller too.
+		crater = Balance.NUKE.crater if damage > shot.damage * 0.7 else 0.3
 	struck.emit(to_global(dir * maxf(terrain.surface_radius(dir), Balance.PLANET_RADIUS)), crater)
 	if terrain.is_land(dir):
-		_scar(dir, crater)
+		_scar(dir, crater, nuke)
 	for b in buildings.duplicate():
-		if b.dir.angle_to(dir) < 0.075 + crater * 0.7:
+		if nuke:
+			# Everything near the middle is gone, further away it is only damaged.
+			var share: float = 1.0 - b.dir.angle_to(dir) / float(Balance.NUKE.reach)
+			if share > 0.0:
+				_hurt(b, damage * minf(1.0, share * 1.6))
+		elif b.dir.angle_to(dir) < 0.075 + crater * 0.7:
 			if not b.is_ship() or randf() >= float(b.stats.dodge):
 				_hurt(b, damage * shot.raze * Balance.BUILDING_DAMAGE)
 	for p in people:
@@ -587,15 +724,15 @@ func _hurt(b: Building, damage: float) -> void:
 				_hurt(other, Balance.MELTDOWN_DAMAGE * (1.0 + b.best_tier()))
 
 
-func _scar(dir: Vector3, size: float) -> void:
+func _scar(dir: Vector3, size: float, whole := false) -> void:
 	# Leave the ground under buildings flat enough to stand on.
 	for s in terrain.slots:
-		if s.angle_to(dir) < size + 0.05:
+		if not whole and s.angle_to(dir) < size + 0.05:
 			size = maxf(0.03, size * 0.6)
 			break
 	terrain.add_crater(dir, size)
 	for b in buildings:
-		if not b.is_ship() and b.dir.angle_to(dir) < 0.3:
+		if not b.is_ship() and b.dir.angle_to(dir) < size * 1.6 + 0.05:
 			b.position = b.dir * terrain.surface_radius(b.dir)
 	_fell_trees(dir, size)
 
@@ -686,7 +823,7 @@ func _plant_trees() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = Models.tree(reality)
 	for attempt in 4200:
-		if _tree_dirs.size() >= 620:
+		if _tree_dirs.size() >= mini(900, int(620 * float(palette.trees))):
 			break
 		var dir := random_dir()
 		if not terrain.is_land(dir) or not terrain.is_wild(dir):
@@ -699,7 +836,7 @@ func _plant_trees() -> void:
 	for i in _tree_dirs.size():
 		var dir := _tree_dirs[i]
 		mm.set_instance_transform(i, Transform3D(
-			(upright(dir) * Basis(Vector3.UP, randf() * TAU)).scaled(Vector3.ONE * randf_range(0.5, 1.05)),
+			(upright(dir) * Basis(Vector3.UP, randf() * TAU)).scaled(Vector3.ONE * randf_range(0.5, 1.05) * float(palette.tree_size)),
 			dir * terrain.surface_radius(dir)))
 	_trees.multimesh = mm
 	add_child(_trees)
@@ -733,7 +870,7 @@ func to_save() -> Dictionary:
 	var c := terrain.craters.map(func(a: Array) -> Array: return [a[0].x, a[0].y, a[0].z, a[1]])
 	var q := basis.get_rotation_quaternion()
 	return {"seed": world_seed, "reality": reality, "prey": target.buildings.find(prey) if target and is_instance_valid(prey) else -1, "arrived": arrived, "hp": hp, "max_hp": max_hp, "ore": ore, "energy": energy, "population": population,
-		"income": income, "price": price, "tech": tech, "project": project, "project_left": project_left,
+		"income": income, "price": price, "tech": tech, "project": project, "project_left": project_left, "nuclear": nuclear, "nukes_fired": nukes_fired,
 		"target": target.index if target else -1, "aim": [aim.x, aim.y, aim.z], "auto_fire": auto_fire,
 		"craters": c, "turn": [q.x, q.y, q.z, q.w],
 		"buildings": buildings.map(func(b: Building) -> Dictionary: return b.to_save())}
@@ -752,6 +889,8 @@ func from_save(d: Dictionary) -> void:
 		tech[field] = int(d.tech[field])
 	project = d.project
 	project_left = d.project_left
+	nuclear = d.get("nuclear", false)
+	nukes_fired = int(d.get("nukes_fired", 0))
 	aim = Vector3(d.aim[0], d.aim[1], d.aim[2])
 	auto_fire = d.auto_fire
 	basis = Basis(Quaternion(d.turn[0], d.turn[1], d.turn[2], d.turn[3]).normalized())

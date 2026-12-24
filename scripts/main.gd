@@ -17,7 +17,8 @@ static var fixed_seed := -1
 var state := State.TITLE
 var war: War
 var placing := -1
-var speed := 1
+## 1 is normal, below 1 is slow motion.
+var speed := 1.0
 var breach: Breach
 
 var _spin := Vector2.ZERO
@@ -26,6 +27,9 @@ var _moved := 0.0
 var _touch_start := Vector2.ZERO
 var _grabbed: Asteroid
 var _markers: Array[MeshInstance3D] = []
+var _harbour_marks: Array[MeshInstance3D] = []
+var _whistle_wait := 0.0
+var _domes_up := 0
 var _clock := 0.0
 var _save_wait := SAVE_EVERY
 
@@ -53,9 +57,38 @@ func _connect_hud() -> void:
 	hud.fire_pressed.connect(fire_all)
 	hud.auto_pressed.connect(_on_auto)
 	hud.map_pressed.connect(show_map)
-	hud.speed_pressed.connect(func() -> void:
+	hud.speed_chosen.connect(func(value: float) -> void:
 		Sound.play("click")
-		speed = speed % 3 + 1)
+		speed = value
+		if value < 1.0:
+			hud.say("Slow motion", Ui.BLUE))
+	hud.handymen_pressed.connect(show_handymen)
+	hud.launch_pressed.connect(launch_nuke)
+	hud.list_pressed.connect(func() -> void:
+		Sound.play("click")
+		placing = -1
+		close_sheets()
+		hud.list_sheet.open())
+	hud.list_sheet.closed.connect(close_sheets)
+	hud.list_sheet.chosen.connect(func(b: Building) -> void:
+		look_at_building(b)
+		select(b))
+	var crew := hud.handyman_sheet
+	crew.closed.connect(close_sheets)
+	crew.repair_pressed.connect(_send_handyman)
+	crew.rebuild_pressed.connect(_on_rebuild)
+	crew.repair_all_pressed.connect(func() -> void:
+		var n := war.player().request_all_repairs()
+		Sound.play("tap_workshop")
+		hud.say("%d %s on the handyman's list" % [n, "building" if n == 1 else "buildings"], Ui.GREEN))
+	crew.rebuild_all_pressed.connect(func() -> void:
+		for b in war.player().damaged():
+			if b.ruined:
+				war.player().rebuild(b)
+		Sound.play("place"))
+	crew.show_pressed.connect(func(b: Building) -> void:
+		look_at_building(b)
+		select(b))
 	hud.pause_pressed.connect(pause)
 	hud.skip_pressed.connect(func() -> void: war.end_peace())
 	hud.anywhere_pressed.connect(func() -> void: aim_at(camera.focus, Vector3.ZERO))
@@ -64,10 +97,19 @@ func _connect_hud() -> void:
 	var sheet := hud.building_sheet
 	sheet.closed.connect(close_sheets)
 	sheet.upgrade_pressed.connect(_on_upgrade)
-	sheet.repair_pressed.connect(_on_repair)
-	sheet.rebuild_pressed.connect(_on_rebuild)
+	sheet.repair_pressed.connect(func() -> void: _send_handyman(sheet.building))
+	sheet.rebuild_pressed.connect(func() -> void: _on_rebuild(sheet.building))
 	sheet.sell_pressed.connect(_on_sell)
 	sheet.research_pressed.connect(_on_research)
+	sheet.nuclear_pressed.connect(func() -> void:
+		if war.player().start_nuclear(sheet.building):
+			Sound.play("electric")
+			hud.say("The nuclear program has started", Color("ffd21f"), 4.0))
+	sheet.missile_pressed.connect(func() -> void:
+		if war.player().order_missile(sheet.building):
+			Sound.play("tap_cannon")
+			hud.say("The missile is being built in its silo", Color("ffd21f"), 4.0))
+	sheet.launch_pressed.connect(launch_nuke)
 	hud.menus.start_pressed.connect(func(length: int, level: int) -> void: _reload({"length": length, "difficulty": level}))
 	hud.menus.continue_pressed.connect(func() -> void: _reload({"continue": true}))
 	hud.menus.resume_pressed.connect(resume)
@@ -109,6 +151,8 @@ func _begin() -> void:
 	war.finished.connect(_on_finished)
 	war.planet_lost.connect(_on_planet_lost)
 	war.shot_fired.connect(_on_shot_fired)
+	war.shot_landed.connect(_on_shot_landed)
+	war.nuke_launched.connect(_on_nuke_launched)
 	war.event_started.connect(func(kind: String) -> void: Sound.play("quake" if kind == "surge" else "alarm", -4.0))
 	for p in war.planets:
 		p.struck.connect(_on_struck.bind(p))
@@ -121,6 +165,7 @@ func _begin() -> void:
 	camera.snap_to(war.planets)
 	hud.overlay.war = war
 	hud.overlay.camera = camera
+	hud.meet(war.planets)
 	hud.menus.close()
 	hud.show_game(true)
 	_add_markers()
@@ -160,18 +205,23 @@ func _notification(what: int) -> void:
 # --- Every frame ---
 
 func _process(delta: float) -> void:
-	delta = minf(delta, 0.1)
+	# Slow motion slows down everything in the world, but not the buttons and the camera.
+	delta = minf(delta / Engine.time_scale, 0.1)
+	Engine.time_scale = minf(speed, 1.0) if state == State.PLAYING else 1.0
 	_clock += delta
 	match state:
 		State.PLAYING:
-			for i in speed:
+			for i in maxi(1, int(speed)):
 				if state == State.PLAYING:
-					war.step(delta)
+					war.step(delta * minf(speed, 1.0))
+			_listen(delta)
 			hud.lotte.watch(delta, war)
 			_save_wait -= delta
 			if _save_wait <= 0.0:
 				_save_wait = SAVE_EVERY
 				save()
+		State.PAUSED:
+			Sound.tension(0.0, delta)
 		State.TITLE:
 			war.planets[0].rotate_y(delta * 0.05)
 		State.BREACH:
@@ -186,6 +236,23 @@ func _process(delta: float) -> void:
 		space.set_shader_parameter("tension", war.closeness() if war.peace_left() <= 0.0 else 0.0)
 		if state != State.OVER:
 			hud.refresh(delta, war, camera, speed, placing >= 0)
+
+
+## Sounds that follow from what is going on, not from a single event.
+func _listen(delta: float) -> void:
+	Sound.tension(0.0 if war.peace_left() > 0.0 else 0.25 + 0.75 * war.closeness(), delta)
+	_whistle_wait -= delta
+	var here := camera.focus if camera.view == ViewCamera.View.PLANET else null
+	for s in war.shots:
+		if s.target == here and not s.heard and not s.info.beam and s.seconds_left() < 1.75:
+			s.heard = true
+			if _whistle_wait <= 0.0:
+				_whistle_wait = 0.45
+				Sound.play("incoming", -7.0, randf_range(0.85, 1.15))
+	var up := war.player().buildings.filter(func(b: Building) -> bool: return b.dome_up() and b.is_active()).size()
+	if up < _domes_up:
+		Sound.play("dome_down", -4.0)
+	_domes_up = up
 
 
 func _aim_weapons() -> void:
@@ -301,7 +368,9 @@ func choose_building(kind: int) -> void:
 		_refuse(problem)
 		return
 	placing = kind
-	hud.say("Tap the water to launch your Warship" if kind == Balance.Kind.SHIP
+	if kind == Balance.Kind.SHIP:
+		_face_the_sea()
+	hud.say("Tap a ring at sea to launch your Warship" if kind == Balance.Kind.SHIP
 		else "Tap a ring to place your %s" % Balance.BUILDINGS[kind].name, Ui.GOLD, 5.0)
 
 
@@ -317,7 +386,8 @@ func place_at(slot: int) -> void:
 
 func launch_at(dir: Vector3) -> void:
 	if war.player().launch_ship(dir):
-		Sound.play("splash")
+		Sound.play("ship_horn")
+		Sound.play("splash", -4.0)
 		Sound.buzz(30)
 		hud.say("Your Warship is being built at sea")
 		placing = -1
@@ -326,10 +396,56 @@ func launch_at(dir: Vector3) -> void:
 		_refuse("Tap open water, a bit away from the coast" if problem == "" else problem)
 
 
+## Names of the sounds in the order of Balance.Kind.
+const TAPS := ["tap_house", "tap_lab", "tap_base", "tap_mine", "tap_solar", "tap_cannon", "tap_laser", "tap_shield",
+	"tap_workshop", "tap_wind", "tap_reactor", "ship_horn"]
+
+
 func select(b: Building) -> void:
-	Sound.play("click")
+	Sound.play(TAPS[b.kind], -8.0 if b.is_ship() else 0.0)
+	hud.close_sheets()
 	hud.building_sheet.open(b)
 	hud.overlay.selected = b
+
+
+func show_handymen() -> void:
+	if hud.handyman_sheet.visible:
+		close_sheets()
+		return
+	Sound.play("tap_workshop")
+	placing = -1
+	close_sheets()
+	hud.handyman_sheet.show()
+
+
+## Turns your planet until a building is in front.
+func look_at_building(b: Building) -> void:
+	camera.view = ViewCamera.View.PLANET
+	camera.focus = war.player()
+	_turn_to(b.dir)
+
+
+func _turn_to(dir: Vector3) -> void:
+	var p := war.player()
+	_spin = Vector2.ZERO
+	var from := p.global_basis.get_rotation_quaternion()
+	var to := Quaternion((p.global_basis * dir).normalized(), Vector3(0.0, 0.3, 0.95).normalized()) * from
+	create_tween().tween_method(func(share: float) -> void: p.global_basis = Basis(from.slerp(to, share)), 0.0, 1.0, 0.5) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+## If there is no water in sight, turn the planet to the nearest place to launch a ship.
+func _face_the_sea() -> void:
+	var p := war.player()
+	var best := Vector3.ZERO
+	var most := -INF
+	for h in p.terrain.harbours():
+		var facing := (p.global_basis * h).normalized().z
+		if facing > most:
+			most = facing
+			best = h
+	if best != Vector3.ZERO and most < 0.8:
+		_turn_to(best)
 
 
 func raise_shields() -> void:
@@ -365,6 +481,13 @@ func fire_all() -> void:
 			Sound.buzz(40)
 
 
+func launch_nuke() -> void:
+	if war.player().target == null:
+		_refuse("There is nobody to fire at yet")
+	elif war.launch_nuke(war.player()):
+		close_sheets()
+
+
 func _refuse(why: String) -> void:
 	hud.say(why, Ui.RED)
 	Sound.play("error")
@@ -374,23 +497,29 @@ func _on_upgrade(path: int) -> void:
 	var p := war.player()
 	var b := hud.building_sheet.building
 	var problem := p.upgrade_problem(b, path)
+	var title: String = Upgrades.next(b.kind, b.tiers, path)[0]
 	if p.buy_upgrade(b, path):
-		Sound.play("upgrade")
-		Sound.buzz(45)
+		var tier: int = b.tiers[path]
+		Effects.upgraded(b, path, tier)
+		Sound.play("upgrade_big" if tier >= 3 else "upgrade", 0.0, 1.0 + 0.04 * path)
+		Sound.buzz(45 + 40 * tier)
+		if tier >= 3:
+			camera.shake = maxf(camera.shake, 0.12 * tier)
+		hud.say("%s!" % title, Upgrades.COLORS[path])
 	else:
 		_refuse({"Needs research": "Research %s tier %d in a Lab first" % [
 				String(Balance.FIELDS[Balance.BUILDINGS[b.kind].field]).to_lower(), b.tiers[path] + 1],
 			"Path closed": "A building can follow two paths, and only one past tier 2"}.get(problem, problem))
 
 
-func _on_repair() -> void:
-	if war.player().request_repair(hud.building_sheet.building):
-		Sound.play("click")
-		hud.say("The handyman is on his way", Ui.GREEN)
+func _send_handyman(b: Building) -> void:
+	if war.player().request_repair(b):
+		Sound.play("tap_workshop")
+		hud.say("A handyman is on his way" if war.player().free_handymen() > 0 else "On the list. All handymen are busy", Ui.GREEN)
 
 
-func _on_rebuild() -> void:
-	if war.player().rebuild(hud.building_sheet.building):
+func _on_rebuild(b: Building) -> void:
+	if war.player().rebuild(b):
 		Sound.play("place")
 
 
@@ -422,12 +551,73 @@ func _volume_for(p: Planet) -> float:
 
 
 func _on_shot_fired(from: Planet, weapon: Building) -> void:
-	Sound.play("laser" if weapon.kind == Balance.Kind.LASER else "cannon", _volume_for(from) - 4.0)
+	var volume := _volume_for(from) - 4.0
+	var path := weapon.main_path()
+	var tier := weapon.best_tier()
+	if weapon.kind == Balance.Kind.LASER:
+		Sound.play("laser" if tier < 3 or path == 1 else ("laser_heavy" if path == 0 else "laser_rift"), volume)
+		return
+	if tier == 0:
+		Sound.play("cannon", volume - 3.0)
+		Sound.play("rocket", volume)
+	else:
+		# Every path has its own roar, and it gets deeper with the tiers.
+		Sound.play(["rocket_heavy", "rocket_fast", "rocket_guided"][path], volume - [5.0, 1.0, 1.0][path], 1.12 - 0.05 * tier)
+	if camera.view == ViewCamera.View.PLANET and camera.focus == from:
+		var up := (from.global_basis * weapon.dir).normalized()
+		Effects.launch(self, weapon.global_position + up * 0.32, up, 0.7 + 0.16 * tier)
+		if path == 0 and tier >= 3:
+			camera.shake = maxf(camera.shake, 0.09 * tier)
+
+
+func _on_nuke_launched(shot: Shot) -> void:
+	var mine := shot.source == war.player()
+	Sound.play("nuke_launch", _volume_for(shot.source) + 2.0)
+	if camera.view == ViewCamera.View.PLANET and camera.focus == shot.source:
+		Effects.launch(self, shot.position, (shot.position - shot.source.position).normalized(), 2.6)
+		camera.shake = maxf(camera.shake, 0.7)
+	if mine:
+		Sound.buzz(400)
+		hud.say("Nuclear missile launched at %s" % shot.target.palette.name, Color("ffd21f"), 5.0)
+	elif shot.target == war.player():
+		Sound.play("siren", 2.0)
+		Sound.buzz(900)
+		hud.say("NUCLEAR MISSILE COMING! %d seconds" % ceili(shot.seconds_left()), Ui.RED, 7.0)
+		hud.lotte.say("%s has fired a nuclear missile at us! Watch the countdown and raise the SHIELD just before it lands." % shot.source.palette.name)
+	else:
+		hud.say("%s has launched a nuclear missile at %s" % [shot.source.palette.name, shot.target.palette.name], Ui.GOLD, 5.0)
+
+
+func _on_shot_landed(shot: Shot, result: String) -> void:
+	if shot.is_nuke():
+		_on_nuke_landed(shot)
+	if shot.info.drain > 0.0 and result == "hit":
+		Sound.play("electric", _volume_for(shot.target) - 5.0)
+
+
+func _on_nuke_landed(shot: Shot) -> void:
+	var p := shot.target
+	var up := (p.global_basis * shot.target_dir).normalized()
+	Effects.mushroom(p, p.global_position + up * (Balance.PLANET_RADIUS + 0.05), up)
+	Sound.play("nuke_hit", _volume_for(p) * 0.5 + 5.0)
+	Sound.buzz(1500 if p == war.player() else 500)
+	var here := camera.view == ViewCamera.View.PLANET and camera.focus == p
+	hud.flash(0.95 if here else 0.3)
+	camera.shake = maxf(camera.shake, 1.3 if here else 0.4)
 
 
 func _on_struck(at: Vector3, size: float, p: Planet) -> void:
-	Effects.explosion(self, at, (at - p.global_position).normalized(), 0.35 + size * 5.0)
-	Sound.play("explosion", _volume_for(p) - 8.0 + size * 45.0)
+	var up := (at - p.global_position).normalized()
+	var at_sea := p.terrain.is_sea(p.to_local(at).normalized())
+	if at_sea:
+		Effects.splash(self, at, up, 0.7 + size * 4.0)
+		Sound.play("splash", _volume_for(p) - 5.0 + size * 25.0)
+	if not at_sea or size > 0.1:
+		Effects.explosion(self, at, up, 0.35 + size * 5.0)
+	if size >= 0.2:
+		Sound.play("big_boom", _volume_for(p) - 6.0)
+	elif not at_sea:
+		Sound.play("explosion", _volume_for(p) - 8.0 + minf(size, 0.2) * 45.0)
 	if camera.view == ViewCamera.View.PLANET and camera.focus == p:
 		camera.shake = maxf(camera.shake, minf(0.9, size * 3.2))
 	if p == war.player() and size > 0.1:
@@ -441,6 +631,8 @@ func _on_dome_struck(at: Vector3, p: Planet) -> void:
 
 func _on_building_done(b: Building) -> void:
 	Sound.play("built", -3.0)
+	if b.is_ship():
+		Sound.play("ship_horn", -4.0)
 	hud.say("%s ready" % b.title(), Ui.GREEN)
 
 
@@ -452,6 +644,10 @@ func _on_building_ruined(b: Building) -> void:
 
 func _on_research_done(field: String, tier: int) -> void:
 	Sound.play("built")
+	if field == Planet.NUCLEAR:
+		Sound.play("upgrade_big")
+		hud.say("The Lab knows how to build a nuclear missile!", Color("ffd21f"), 5.0)
+		return
 	hud.say("%s tier %d unlocked" % [Balance.FIELDS[field], tier], Ui.BLUE, 4.0)
 
 
@@ -719,16 +915,22 @@ func _add_markers() -> void:
 	ring.rings = 24
 	ring.ring_segments = 5
 	var look := ModelKit.light_material(Ui.BLUE, 1.3)
-	for dir in war.player().terrain.slots:
+	var water := ModelKit.light_material(Color("7affea"), 1.4)
+	var slots := war.player().terrain.slots.size()
+	var spots: Array[Vector3] = []
+	spots.append_array(war.player().terrain.slots)
+	spots.append_array(war.player().terrain.harbours())
+	for i in spots.size():
+		var dir := spots[i]
 		var m := MeshInstance3D.new()
 		m.mesh = ring
-		m.material_override = look
+		m.material_override = look if i < slots else water
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		m.basis = Planet.upright(dir)
 		m.position = dir * (Balance.PLANET_RADIUS + 0.14)
 		m.visible = false
 		war.player().add_child(m)
-		_markers.append(m)
+		(_markers if i < slots else _harbour_marks).append(m)
 
 
 func _update_markers() -> void:
@@ -736,6 +938,12 @@ func _update_markers() -> void:
 		return
 	var free := war.player().free_slots() if placing >= 0 and placing != Balance.Kind.SHIP else ([] as Array[int])
 	var pulse := 1.0 + 0.1 * sin(_clock * 6.0)
+	for m in _harbour_marks:
+		m.visible = placing == Balance.Kind.SHIP
+		if m.visible:
+			var dir := m.position.normalized()
+			m.position = dir * (Balance.PLANET_RADIUS + 0.05)
+			m.basis = Planet.upright(dir).scaled(Vector3.ONE * pulse)
 	for i in _markers.size():
 		var m := _markers[i]
 		m.visible = i in free

@@ -12,18 +12,22 @@ const MIX := {
 var planet: Planet
 var pause := 1.0
 var focus := 0.5
+## Nuclear missiles it may still fire is this minus what it fired.
+var nukes := 0
 
 var _build_wait := 6.0
 var _target_wait := 0.0
 var _fire_wait := 0.0
 var _dome_wait := 0.0
+var _nuke_wait := 20.0
 var _saving: Dictionary = {}
 
 
-func _init(own: Planet, new_pause := 1.0, new_focus := 0.5) -> void:
+func _init(own: Planet, new_pause := 1.0, new_focus := 0.5, new_nukes := 0) -> void:
 	planet = own
 	pause = new_pause
 	focus = new_focus
+	nukes = new_nukes
 
 
 func tick(delta: float, war: War) -> void:
@@ -50,10 +54,15 @@ func tick(delta: float, war: War) -> void:
 		for w in planet.loaded_weapons():
 			if war.launch(planet, w):
 				break
+	if not planet.ready_missiles().is_empty():
+		_nuke_wait -= delta
+		if _nuke_wait <= 0.0 and war.launch_nuke(planet):
+			_nuke_wait = randf_range(20.0, 60.0) * pause
 	_dome_wait -= delta
 	if _dome_wait <= 0.0:
 		_dome_wait = randf_range(1.0, 3.0) * pause
-		if war.incoming(planet) >= 3:
+		var nuke := war.nuke_on_its_way(planet)
+		if war.incoming(planet) >= 3 if nuke == null else nuke.seconds_left() < 6.0:
 			planet.raise_domes()
 
 
@@ -80,7 +89,12 @@ func _spend() -> bool:
 	if _saving.is_empty():
 		return false
 	var done := false
-	if _saving.has("kind"):
+	if _saving.has("nuke"):
+		var b: Building = _saving.nuke if is_instance_valid(_saving.nuke) else null
+		done = b != null and (planet.start_nuclear(b) if b.kind == Balance.Kind.LAB else planet.order_missile(b))
+		if not done and (b == null or not _nuke_problem(b).begins_with("Not enough")):
+			_saving = {}
+	elif _saving.has("kind"):
 		var free := planet.free_slots()
 		var kind: Balance.Kind = _saving.kind
 		if kind == Balance.Kind.SHIP:
@@ -100,7 +114,15 @@ func _spend() -> bool:
 	return done
 
 
+func _nuke_problem(b: Building) -> String:
+	return planet.nuclear_problem(b) if b.kind == Balance.Kind.LAB else planet.missile_problem(b)
+
+
 func _next_wish() -> Dictionary:
+	if planet.nukes_fired < nukes and randf() < 0.3:
+		for b in planet.buildings:
+			if b.kind in [Balance.Kind.LAB, Balance.Kind.BASE] and _nuke_problem(b) in ["", "Not enough ore", "Not enough energy"]:
+				return {"nuke": b}
 	var kind := next_kind()
 	var can_build := kind == Balance.Kind.SHIP or not planet.free_slots().is_empty()
 	var wishes: Array[Dictionary] = []

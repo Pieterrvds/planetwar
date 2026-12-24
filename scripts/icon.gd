@@ -56,6 +56,29 @@ func _draw() -> void:
 		"close":
 			draw_line(Vector2(22, 22), Vector2(78, 78), color, w + 2)
 			draw_line(Vector2(78, 22), Vector2(22, 78), color, w + 2)
+		"handyman":
+			# A head with a hard hat and a spanner.
+			draw_circle(Vector2(38, 46), 19, Color("e9c3a0"))
+			_shape([14, 42, 18, 24, 38, 12, 58, 24, 62, 42], color)
+			_shape([8, 38, 68, 38, 68, 46, 8, 46], color)
+			_shape([8, 94, 14, 72, 38, 66, 62, 72, 68, 94], Color("4f82b8"))
+			draw_line(Vector2(80, 92), Vector2(80, 44), Color("c9d6e0"), 9)
+			draw_arc(Vector2(80, 32), 12, -0.6, PI + 0.6, 16, Color("c9d6e0"), 8, true)
+		"nuke":
+			draw_circle(Vector2(50, 50), 45, Color("ffd21f"))
+			for i in 3:
+				var mid := -PI / 2 + PI + TAU * i / 3.0
+				var blade := PackedVector2Array()
+				for j in 7:
+					blade.append(Vector2(50, 50) + Vector2.from_angle(mid - 0.52 + 1.04 * j / 6.0) * 38)
+				for j in 7:
+					blade.append(Vector2(50, 50) + Vector2.from_angle(mid + 0.52 - 1.04 * j / 6.0) * 14)
+				draw_colored_polygon(blade, Color("15161a"))
+			draw_circle(Vector2(50, 50), 8, Color("15161a"))
+		"find":
+			draw_arc(Vector2(42, 42), 26, 0, TAU, 28, color, w + 1, true)
+			draw_line(Vector2(61, 61), Vector2(88, 88), color, w + 5, true)
+			_shape([42, 27, 57, 41, 52, 41, 52, 54, 32, 54, 32, 41, 27, 41], color)
 		"lock":
 			_shape([22, 46, 78, 46, 78, 88, 22, 88], color)
 			draw_arc(Vector2(50, 46), 19, PI, TAU, 18, color, w, true)

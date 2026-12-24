@@ -5,6 +5,8 @@ extends Node3D
 
 signal message(text: String, tone: String)
 signal shot_fired(from: Planet, weapon: Building)
+signal shot_landed(shot: Shot, result: String)
+signal nuke_launched(shot: Shot)
 signal planet_lost(planet: Planet)
 signal event_started(kind: String)
 ## A planet is about to break through. The match waits until arrive() is called.
@@ -72,7 +74,7 @@ func _add_planet(i: int, new_seed: int, reality: int) -> Planet:
 func _after_setup() -> void:
 	var level: Dictionary = Balance.DIFFICULTIES[difficulty]
 	for i in range(1, planets.size()):
-		bots.append(Bot.new(planets[i], level.pause, level.focus))
+		bots.append(Bot.new(planets[i], level.pause, level.focus, level.nukes))
 		planets[i].visible = planets[i].in_play()
 	_phase = Balance.phase(closeness())
 	_move_planets()
@@ -210,6 +212,34 @@ func launch(from: Planet, weapon: Building) -> bool:
 	return true
 
 
+## Fires a nuclear missile that is ready in one of the silos. It is slow, so everyone sees it coming.
+func launch_nuke(from: Planet) -> bool:
+	_check_target(from)
+	var ready := from.ready_missiles()
+	if from.target == null or ready.is_empty() or over:
+		return false
+	var silo := ready[0]
+	silo.warhead = -1.0
+	from.nukes_fired += 1
+	var details := {"nuke": true, "damage": Balance.PLANET_HP * Balance.LENGTHS[length].hp * Balance.NUKE.share, "crater": 1.0,
+		"pierce": Balance.NUKE.pierce, "raze": 1.0, "drain": 0.0, "flight": Balance.NUKE.flight, "beam": false}
+	var shot := _add_shot(from, from.target, from.target.landing_spot(from.aim, 1.0), silo.to_global(WeaponModels.SILO_SPOT + Vector3(0, 0.5, 0)),
+		(from.global_basis * silo.dir).normalized(), details, lerpf(Balance.FLIGHT_TIME.x, Balance.FLIGHT_TIME.y, closeness()))
+	if from.prey != null:
+		shot.chase = from.prey
+	nuke_launched.emit(shot)
+	return true
+
+
+## The nuclear missile that lands on a planet first, or null.
+func nuke_on_its_way(to: Planet) -> Shot:
+	var first: Shot = null
+	for s in shots:
+		if s.is_nuke() and s.target == to and (first == null or s.seconds_left() < first.seconds_left()):
+			first = s
+	return first
+
+
 func _add_shot(from: Planet, to: Planet, landing: Vector3, start: Vector3, up: Vector3, details: Dictionary, time: float) -> Shot:
 	var shot := Shot.new()
 	add_child(shot)
@@ -228,7 +258,8 @@ func incoming(p: Planet) -> int:
 
 func _auto_domes() -> void:
 	for p in planets:
-		if p.alive() and incoming(p) >= 2:
+		var nuke := nuke_on_its_way(p)
+		if p.alive() and (incoming(p) >= 2 if nuke == null else nuke.seconds_left() < 5.0):
 			for d in p.ready_domes():
 				if d.stats.auto > 0.0 and p.energy >= p.dome_energy(d):
 					p.energy -= p.dome_energy(d)
@@ -239,9 +270,11 @@ func _move_shots(delta: float) -> void:
 	for s: Shot in shots.duplicate():
 		if not s.target.alive():
 			shots.erase(s)
+			s.let_go()
 			s.queue_free()
 		elif s.tick(delta):
 			shots.erase(s)
+			s.let_go()
 			_land(s)
 			s.queue_free()
 			if over:
@@ -250,6 +283,7 @@ func _move_shots(delta: float) -> void:
 
 func _land(s: Shot) -> void:
 	var result := s.target.take_hit(s.target_dir, s.info)
+	shot_landed.emit(s, result)
 	if result == "reflected" and not s.reflected and s.source.alive() and not over:
 		var up := (s.target.global_basis * s.target_dir).normalized()
 		var back := _add_shot(s.target, s.source, s.source.landing_spot(Vector3.ZERO, 0.4),

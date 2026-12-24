@@ -40,6 +40,151 @@ static func explosion(parent: Node3D, at: Vector3, up: Vector3, size: float) -> 
 	parent.get_tree().create_timer(0.7).timeout.connect(func() -> void: _busy -= 1)
 
 
+## The smoke behind a rocket.
+static func trail(color: Color, wide: float, fire := false) -> CPUParticles3D:
+	var p := _particles(color, wide, 22, 1.5, fire)
+	p.local_coords = false
+	p.direction = Vector3.BACK
+	p.spread = 12.0
+	p.initial_velocity_min = 0.1
+	p.initial_velocity_max = 0.35
+	return p
+
+
+static func _burst(parent: Node3D, at: Vector3, up: Vector3, p: CPUParticles3D, fastest: float, spread: float, slowdown: float) -> void:
+	p.one_shot = true
+	p.explosiveness = 0.95
+	p.direction = up
+	p.spread = spread
+	p.initial_velocity_min = fastest * 0.35
+	p.initial_velocity_max = fastest
+	p.damping_min = slowdown * 0.6
+	p.damping_max = slowdown
+	parent.add_child(p)
+	p.global_position = at
+	p.emitting = true
+	p.finished.connect(p.queue_free)
+
+
+static func _room() -> bool:
+	return not PlanetTerrain.blind and _busy < MAX_AT_ONCE
+
+
+static func _take(parent: Node3D, seconds: float) -> void:
+	_busy += 1
+	parent.get_tree().create_timer(seconds).timeout.connect(func() -> void: _busy -= 1)
+
+
+## Flash and a cloud of smoke when a rocket leaves.
+static func launch(parent: Node3D, at: Vector3, up: Vector3, size: float) -> void:
+	if not _room():
+		return
+	_burst(parent, at, up, _particles(Color(1.0, 0.8, 0.42), 0.3 * size, 4, 0.3, true), 0.8 * size, 30.0, 1.0)
+	_burst(parent, at, up, _particles(Color(0.86, 0.85, 0.84, 0.6), 0.24 * size, 10, 1.5), 1.2 * size, 88.0, 2.4 * size)
+	_take(parent, 0.35)
+
+
+## A column of water where a shot hits the sea.
+static func splash(parent: Node3D, at: Vector3, up: Vector3, size: float) -> void:
+	if not _room():
+		return
+	_burst(parent, at, up, _particles(Color(0.93, 0.98, 1.0, 0.95), 0.13 * size, 16, 0.9), 2.6 * size, 14.0, 2.6 * size)
+	_burst(parent, at, up, _particles(Color(0.72, 0.92, 1.0, 0.75), 0.2 * size, 12, 1.2), 1.0 * size, 85.0, 1.6 * size)
+	ring(parent, at + up * 0.03, up, Color(0.85, 0.97, 1.0), 0.25 * size, 0.9)
+	_take(parent, 0.4)
+
+
+## The mushroom cloud of a nuclear missile. Turns along with the planet.
+static func mushroom(planet: Node3D, at: Vector3, up: Vector3) -> void:
+	if PlanetTerrain.blind:
+		return
+	for i in 3:
+		ring(planet, at + up * (0.05 + 0.1 * i), up, [Color("fff6d8"), Color("ffb45a"), Color("ff7a3a")][i], 1.6 + 0.7 * i, 1.1 + 0.6 * i)
+	# Fireball, stem and cap. The smoke stays white and grey-brown, so it reads against the dark sky.
+	_burst(planet, at, up, _particles(Color(1.0, 0.93, 0.7), 1.0, 5, 0.9, true), 0.9, 80.0, 1.0)
+	_burst(planet, at, up, _particles(Color(1.0, 0.55, 0.16), 0.5, 26, 2.0, true), 2.2, 50.0, 1.8)
+	var stem := _particles(Color(0.78, 0.66, 0.56, 0.9), 0.27, 34, 5.5)
+	_burst(planet, at, up, stem, 1.7, 5.0, 1.05)
+	stem.explosiveness = 0.55
+	var hot := _particles(Color(1.0, 0.5, 0.15), 0.3, 18, 3.2, true)
+	_burst(planet, at + up * 0.6, up, hot, 1.1, 28.0, 0.8)
+	var cap := _particles(Color(0.9, 0.82, 0.74, 0.95), 0.5, 30, 6.5)
+	_burst(planet, at + up * 1.25, up, cap, 0.95, 100.0, 0.75)
+	var skirt := _particles(Color(0.7, 0.6, 0.5, 0.75), 0.36, 26, 4.0)
+	_burst(planet, at + up * 0.08, up, skirt, 2.3, 89.0, 1.7)
+	var embers := smoke()
+	embers.position = Vector3.ZERO
+	planet.add_child(embers)
+	embers.global_position = at
+	embers.direction = planet.global_basis.inverse() * up
+	embers.scale = Vector3.ONE * 2.5
+	embers.emitting = true
+	planet.get_tree().create_timer(30.0).timeout.connect(embers.queue_free)
+
+
+## A ring of light that grows and fades.
+static func ring(parent: Node3D, at: Vector3, up: Vector3, color: Color, size: float, seconds: float) -> void:
+	var m := MeshInstance3D.new()
+	var shape := TorusMesh.new()
+	shape.inner_radius = 0.88
+	shape.outer_radius = 1.0
+	shape.rings = 32
+	shape.ring_segments = 4
+	m.mesh = shape
+	var look: StandardMaterial3D = ModelKit.light_material(color, 1.2).duplicate()
+	look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.material_override = look
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(m)
+	m.global_basis = Planet.upright(up).scaled(Vector3.ONE * size * 0.3)
+	m.global_position = at
+	var grow := m.create_tween().set_parallel()
+	grow.tween_property(m, "scale", Vector3(1, 0.3, 1) * size, seconds).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	grow.tween_property(look, "albedo_color:a", 0.0, seconds).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	grow.chain().tween_callback(m.queue_free)
+
+
+## An upgrade was bought: light in the colour of its path, more of it for the big ones.
+static func upgraded(b: Building, path: int, tier: int) -> void:
+	if PlanetTerrain.blind:
+		return
+	var parent: Node3D = b.get_parent()
+	var up := (parent.global_basis * b.dir).normalized()
+	var color: Color = Upgrades.COLORS[path]
+	var size := 0.5 + 0.09 * tier
+	for i in 1 + tier / 2:
+		ring(parent, b.global_position + up * (0.04 + 0.12 * i), up, color, size + 0.16 * i, 0.7 + 0.18 * i)
+	_burst(parent, b.global_position + up * 0.12, up, _particles(color.lightened(0.3), 0.035 + 0.006 * tier, 12 + 6 * tier, 0.9, true),
+		1.5 + 0.35 * tier, 38.0, 1.6)
+	if tier < 3:
+		return
+	# A beam of light into the sky.
+	var beam := MeshInstance3D.new()
+	var shape := CylinderMesh.new()
+	shape.top_radius = 0.16
+	shape.bottom_radius = 0.24
+	shape.height = 3.0
+	shape.radial_segments = 14
+	shape.cap_top = false
+	shape.cap_bottom = false
+	beam.mesh = shape
+	var look := StandardMaterial3D.new()
+	look.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	look.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	look.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	look.cull_mode = BaseMaterial3D.CULL_DISABLED
+	look.albedo_color = Color(color, 0.75)
+	beam.material_override = look
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(beam)
+	beam.global_basis = Planet.upright(up).scaled(Vector3(0.2, 1, 0.2))
+	beam.global_position = b.global_position + up * 1.45
+	var show := beam.create_tween()
+	show.tween_property(beam, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	show.tween_property(look, "albedo_color:a", 0.0, 0.9)
+	show.tween_callback(beam.queue_free)
+
+
 ## The planet bursts into tumbling chunks.
 static func shatter(parent: Node3D, planet: Planet) -> void:
 	if PlanetTerrain.blind:

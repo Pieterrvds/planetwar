@@ -10,7 +10,7 @@ const BUILDINGS := {
 	Kind.HOUSE: {"name": "Habitat", "cost": 40, "time": 8.0, "hp": 90.0, "field": "construction",
 		"info": "Home for people. They dig up ore and construct buildings."},
 	Kind.LAB: {"name": "Lab", "cost": 110, "time": 14.0, "hp": 80.0, "field": "construction",
-		"info": "Scientists research the technology you need for tier 3 and higher."},
+		"info": "Scientists research the technology you need for tier 3 and higher, and one day a nuclear missile."},
 	Kind.BASE: {"name": "Military Base", "cost": 90, "time": 12.0, "hp": 140.0, "field": "weapons",
 		"info": "Trains soldiers. Every cannon and laser needs 2 of them."},
 	Kind.MINE: {"name": "Mine", "cost": 60, "time": 9.0, "hp": 110.0, "field": "energy",
@@ -43,11 +43,12 @@ const LENGTHS := [
 	{"name": "Epic", "minutes": 180.0, "peace": 6.0, "price": 2.2, "hp": 7.0, "bots": 1.0, "text": "3 hours"},
 ]
 
-## income = how fast the bots earn, pause = how long they hesitate, focus = how often they pick you.
+## income = how fast the bots earn, pause = how long they hesitate, focus = how often they pick you,
+## nukes = how many nuclear missiles each of them may fire.
 const DIFFICULTIES := [
-	{"name": "Easy", "income": 0.4, "pause": 3.0, "focus": 0.2},
-	{"name": "Normal", "income": 0.8, "pause": 1.2, "focus": 0.45},
-	{"name": "Hard", "income": 1.0, "pause": 0.7, "focus": 0.6},
+	{"name": "Easy", "income": 0.4, "pause": 3.0, "focus": 0.2, "nukes": 0},
+	{"name": "Normal", "income": 0.8, "pause": 1.2, "focus": 0.45, "nukes": 2},
+	{"name": "Hard", "income": 1.0, "pause": 0.7, "focus": 0.6, "nukes": 5},
 ]
 
 ## The second enemy breaks through after this share of the war.
@@ -96,6 +97,12 @@ const MELTDOWN_DAMAGE := 90.0
 ## Part of the price you get back when you dismantle, or pay to rebuild a ruin.
 const SELL_SHARE := 0.6
 const REBUILD_SHARE := 0.3
+
+## The nuclear missile. A Lab with Ballistics tier 3 works out how, a Military Base with
+## Weapons Factory tier 3 has the silo. Prices follow the length of the match.
+## share = part of a fresh planet's strength it takes away, reach = how far buildings are hit.
+const NUKE := {"tier": 3, "path": 1, "research": 150.0, "research_ore": 450.0, "ore": 650.0, "growth": 1.3, "energy": 140.0,
+	"time": 80.0, "flight": 2.4, "share": 0.09, "pierce": 0.35, "crater": 0.42, "reach": 0.42}
 
 const ASTEROID_PAUSE := Vector2(22.0, 45.0)
 const ASTEROID_ORE := 25.0

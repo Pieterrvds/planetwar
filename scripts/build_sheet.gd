@@ -68,11 +68,17 @@ func _card(kind: int) -> Button:
 	return b
 
 
+## The picture of a kind of building, taken when it is first needed.
+func picture(kind: int) -> Texture2D:
+	if _cards[kind].picture.texture == null:
+		_cards[kind].picture.texture = _photo(kind)
+	return _cards[kind].picture.texture
+
+
 func open() -> void:
 	show()
-	if _cards[ORDER[0]].picture.texture == null:
-		for kind: int in ORDER:
-			_cards[kind].picture.texture = _photo(kind)
+	for kind: int in ORDER:
+		picture(kind)
 
 
 func refresh(planet: Planet) -> void:
@@ -90,8 +96,10 @@ func refresh(planet: Planet) -> void:
 			Ui.style(card.button, edge, Color("0d2a3d") if kind == _selected else Ui.GLASS)
 	var problem := planet.build_problem(_selected)
 	_info.text = Balance.BUILDINGS[_selected].info
+	if _selected == Balance.Kind.SHIP:
+		_info.text += " Fleet: %d of %d." % [planet.count(Balance.Kind.SHIP, false), planet.fleet_limit()]
 	_place.disabled = problem != ""
-	_place.text = "CHOOSE A SPOT" if problem == "" else problem
+	_place.text = ("CHOOSE A SPOT AT SEA" if _selected == Balance.Kind.SHIP else "CHOOSE A SPOT") if problem == "" else problem
 
 
 ## A picture of the real 3D model for its button.

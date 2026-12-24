@@ -5,11 +5,21 @@ extends Node3D
 var source: Planet
 var target: Planet
 var target_dir: Vector3
-## damage, crater, pierce, raze, drain, flight, beam
+## damage, crater, pierce, raze, drain, flight, beam, look (kind, path and tier of the weapon)
 var info: Dictionary
 var reflected := false
 ## A guided missile follows this ship.
 var chase: Building
+## The whistle just before it lands was played.
+var heard := false
+
+## Smoke is heavy work for a phone, so only this many rockets leave a trail at once.
+const MAX_TRAILS := 14
+static var _trails := 0
+
+var _body := MeshInstance3D.new()
+var _trail: CPUParticles3D
+var _spin := 0.0
 
 var _start: Vector3
 var _start_up: Vector3
@@ -33,37 +43,67 @@ func setup(from: Planet, to: Planet, landing: Vector3, start: Vector3, up: Vecto
 
 
 func _add_looks() -> void:
-	var body := MeshInstance3D.new()
-	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_body)
 	if info.has("rock"):
-		body.mesh = info.rock
-		add_child(body)
-	var size: float = 0.035 + Balance.crater_size(info.damage, info.crater) * 0.55
-	var color: Color = source.palette.laser if info.beam else source.palette.shot
-	if not info.has("rock"):
-		var ball := SphereMesh.new()
-		ball.radial_segments = 8
-		ball.rings = 4
-		ball.radius = size * (0.7 if info.beam else 1.0)
-		ball.height = ball.radius * (14.0 if info.beam else 2.0)
-		body.mesh = ball
-		body.rotation.x = PI / 2
-		body.material_override = ModelKit.light_material(color.lightened(0.45), 1.6)
-		add_child(body)
-	# A tapering tail behind it.
-	var tail := MeshInstance3D.new()
-	var cone := CylinderMesh.new()
-	cone.radial_segments = 6
-	cone.rings = 0
-	cone.top_radius = size * 0.8
-	cone.bottom_radius = 0.0
-	cone.height = 2.6 if info.beam else 1.5
-	tail.mesh = cone
-	tail.rotation.x = -PI / 2
-	tail.position.z = cone.height * 0.5
-	tail.material_override = ModelKit.light_material(Color(color, 0.45), 1.2)
-	tail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(tail)
+		_body.mesh = info.rock
+		_add_trail(Color(1.0, 0.55, 0.2), 0.3, true)
+		return
+	if is_nuke():
+		var stand := Transform3D(Basis(Vector3.RIGHT, -PI / 2), Vector3.ZERO)
+		var tube := MeshInstance3D.new()
+		tube.mesh = WeaponModels.nuke(true)
+		tube.transform = stand.scaled(Vector3.ONE * 1.25)
+		_body.add_child(tube)
+		_spin = 0.7
+		_add_trail(Color(0.95, 0.93, 0.9, 0.7), 0.24)
+		_trail.amount = 60
+		_trail.lifetime = 4.0
+		_trail.position.z = 0.75
+		return
+	var look: Array = info.get("look", [Balance.Kind.LASER if info.beam else Balance.Kind.CANNON, 0, 0])
+	var kind := int(look[0])
+	var path := int(look[1])
+	var tier := int(look[2])
+	_body.mesh = WeaponModels.shot(kind, path, tier, source.reality)
+	if info.beam:
+		return
+	_spin = [1.2, 9.0, 2.5][path] if tier > 0 else 3.0
+	# Heavy rockets leave a thick dark trail, fast ones a thin bright one, guided ones a blue one.
+	var smoke: Color = [Color(0.42, 0.4, 0.4, 0.62), Color(1.0, 0.93, 0.8, 0.5), Color(0.62, 0.84, 1.0, 0.55)][path]
+	if tier == 0:
+		smoke = Color(0.88, 0.88, 0.9, 0.5)
+	_add_trail(smoke, [0.13 + 0.035 * tier, 0.085, 0.1][path])
+
+
+func _add_trail(color: Color, wide: float, fire := false) -> void:
+	if _trails >= MAX_TRAILS and not is_nuke():
+		return
+	_trails += 1
+	_trail = Effects.trail(color, wide, fire)
+	_trail.tree_exited.connect(func() -> void: _trails -= 1)
+	_trail.position.z = 0.35
+	add_child(_trail)
+	_trail.emitting = true
+
+
+## Leaves the last smoke hanging in the air when the rocket itself is gone.
+func let_go() -> void:
+	if _trail == null or not is_inside_tree():
+		return
+	_trail.emitting = false
+	_trail.reparent(get_parent())
+	get_tree().create_timer(_trail.lifetime).timeout.connect(_trail.queue_free)
+	_trail = null
+
+
+func is_nuke() -> bool:
+	return info.has("nuke")
+
+
+## Seconds until it lands.
+func seconds_left() -> float:
+	return (1.0 - _time) * _duration
 
 
 ## Moves the shot. Returns true when it lands.
@@ -78,15 +118,19 @@ func tick(delta: float) -> bool:
 	# Follow the target spot, so a turning planet is still hit in the right place.
 	var end := target.to_global(target_dir * Balance.PLANET_RADIUS)
 	var end_up := (target.global_basis * target_dir).normalized()
-	var p := _start.bezier_interpolate(_start + _start_up * _bend, end + end_up * _bend * 1.3, end, _time)
+	# Rockets climb slowly at first and gain speed on the way.
+	var along := _time if info.beam else lerpf(pow(_time, 1.7), _time, 0.35)
+	var p := _start.bezier_interpolate(_start + _start_up * _bend, end + end_up * _bend * 1.3, end, along)
 	# Never fly through the planet we came from, or through the one we are heading to.
-	p = _keep_outside(p, source.global_position, 0.8 * smoothstep(0.0, 0.12, _time))
-	p = _keep_outside(p, target.global_position, 0.8 * (1.0 - smoothstep(0.85, 1.0, _time)))
+	p = _keep_outside(p, source.global_position, 0.8 * smoothstep(0.0, 0.12, along))
+	p = _keep_outside(p, target.global_position, 0.8 * (1.0 - smoothstep(0.85, 1.0, along)))
 	var move := p - position
 	position = p
 	if move.length_squared() > 0.000001:
 		var up := Vector3.UP if absf(move.normalized().y) < 0.98 else Vector3.RIGHT
 		basis = Basis.looking_at(move, up)
+	_body.rotate_object_local(Vector3.BACK, _spin * delta)
+	_body.scale = Vector3.ONE * (0.45 + 0.55 * smoothstep(0.0, 0.1, along))
 	return false
 
 

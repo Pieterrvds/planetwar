@@ -380,12 +380,63 @@ static func shot(kind: int, m: int, n: int, reality: int) -> ArrayMesh:
 		if kind == Balance.Kind.LASER:
 			_bolt(k, c, m, n, forward)
 		else:
-			var size: float = 0.5 + 0.07 * n
+			var size: float = 0.42 + 0.045 * n
 			if m == 0 and n > 0:
-				size = [0.0, 0.62, 0.74, 0.86, 1.0, 1.35][n]
+				size = [0.0, 0.5, 0.58, 0.66, 0.76, 0.95][n]
 			elif m == 1 and n > 0:
-				size = 0.5 + 0.03 * n
+				size = 0.42 + 0.02 * n
 			rocket(k, c, kind, m, n, forward, size, true)
+		return k.mesh())
+
+
+const SILO_SPOT := Vector3(0.0, 0.0, 0.4)
+
+
+## The hatch next to a base where the big one comes out.
+static func silo() -> ArrayMesh:
+	return Models.cached("silo", func() -> ArrayMesh:
+		var k := ModelKit.new()
+		k.look(0.5).prism(Vector3(0, -0.2, 0), 0.24, 0.21, 0.24, 14, INK.lightened(0.15))
+		k.look(0.2).prism(Vector3(0, 0.041, 0), 0.13, 0.13, 0.004, 14, Color("0b0b0d"))
+		for i in 12:
+			k.look(0.2).box(Vector3.ZERO, Vector3(0.05, 0.02, 0.055), Color("ffd23a") if i % 2 else INK,
+				Transform3D(Basis(Vector3.UP, -TAU * i / 12), BuildingModels._around(i, 12, 0.165) + Vector3.UP * 0.03))
+		for side: int in [-1, 1]:
+			k.look(0.6).box(Vector3(0.2 * side, 0.09, 0), Vector3(0.14, 0.1, 0.24), Color("8d969e"), Transform3D(Basis(Vector3.BACK, 0.9 * side), Vector3.ZERO))
+			k.look(0, 1).box(Vector3(0.12 * side, 0.09, 0.16), Vector3.ONE * 0.035, Color("ff3a2a"))
+		return k.mesh())
+
+
+## The nuclear missile, standing up.
+static func nuke(flame: bool) -> ArrayMesh:
+	return Models.cached("nuke%s" % flame, func() -> ArrayMesh:
+		var k := ModelKit.new()
+		var white := Color("f2f4f6")
+		var yellow := Color("ffd21f")
+		var xf := Transform3D.IDENTITY
+		k.look(0.5).prism(Vector3(0, -0.42, 0), 0.075, 0.1, 0.08, 14, INK)
+		k.prism(Vector3(0, -0.34, 0), 0.11, 0.11, 0.46, 16, white)
+		k.look(0.4).prism(Vector3(0, 0.12, 0), 0.112, 0.112, 0.07, 16, yellow)
+		k.look(0.5).prism(Vector3(0, 0.19, 0), 0.11, 0.075, 0.14, 16, Color("e0352b"))
+		k.prism(Vector3(0, 0.33, 0), 0.075, 0.0, 0.13, 16, Color("e0352b").lightened(0.1))
+		k.look(0.3).ring(Vector3(0, -0.12, 0), 0.11, 0.012, 0.04, INK)
+		k.look(0, 1).ring(Vector3(0, 0.195, 0), 0.11, 0.012, 0.014, Color("ffb02e"))
+		for i in 3:
+			# The well-known three blades, on three sides.
+			var turn := Transform3D(Basis(Vector3.UP, TAU * i / 3), Vector3.ZERO)
+			k.look(0.2).box(Vector3(0, 0.02, 0.107), Vector3(0.09, 0.09, 0.012), yellow, turn)
+			for j in 3:
+				var a := TAU * j / 3 + PI / 2
+				k.look(0.1).box(Vector3(cos(a) * 0.024, 0.02 + sin(a) * 0.024, 0.115), Vector3(0.022, 0.022, 0.006), Color("15161a"), turn)
+			k.box(Vector3(0, 0.02, 0.115), Vector3(0.01, 0.01, 0.006), Color("15161a"), turn)
+		for i in 4:
+			var turn := Transform3D(Basis(Vector3.UP, TAU * i / 4 + 0.78), Vector3.ZERO)
+			k.look(0.5).bar(turn * Vector3(0.1, -0.16, 0), turn * Vector3(0.21, -0.4, 0), 0.03, Color("e0352b"))
+			k.box(Vector3(0.15, -0.34, 0), Vector3(0.12, 0.13, 0.02), Color("e0352b"), turn)
+		if flame:
+			var down := xf * Transform3D(Basis(Vector3.RIGHT, PI), Vector3(0, -0.42, 0))
+			k.look(0, 1).prism(Vector3.ZERO, 0.075, 0.12, 0.12, 12, Color("fff6d0"), down)
+			k.prism(Vector3(0, 0.12, 0), 0.12, 0.0, 0.62, 12, Color("ff8a24"), down)
 		return k.mesh())
 
 

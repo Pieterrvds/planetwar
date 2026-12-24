@@ -154,17 +154,21 @@ func _prepare(p: Planet, left: float) -> void:
 
 
 func _advise(p: Planet, war: War) -> void:
+	for i in range(1, war.planets.size()):
+		# Every world has its own trick. She tells you once.
+		if war.planets[i].in_play() and once("warn%d" % i, war.planets[i].palette.warning):
+			return
 	var enemy := war.planets[1]
 	if once("target", "Tap %s to fly there. Then tap the spot you want our weapons to hit." % enemy.palette.name):
 		return
 	if p.ready_domes().size() > 0 and war.incoming(p) >= 3 and p.energy > 30.0:
-		if once("dome", "Shots are coming in! Tap SHIELD now to raise the domes."):
+		if once("dome", "Shots are coming in! Tap SHIELD now to raise the domes. Too fast? Slow down time with the speed button at the top."):
 			return
 	for b in p.buildings:
 		if b.ruined and once("ruin", "We lost the %s. Tap the ruin to rebuild it, it keeps its upgrades." % b.title()):
 			return
 		if b.is_built() and b.health < 0.6 and not b.ruined:
-			if once("repair", "The %s is damaged. Tap it and call the handyman, he will fix it." % b.title()):
+			if once("repair", "The %s is damaged. Tap the handyman button at the top to see all damage and send him there." % b.title()):
 				return
 	if p.handymen.is_empty():
 		var huts := p.buildings.filter(func(b: Building) -> bool: return b.kind == Balance.Kind.WORKSHOP)
@@ -184,6 +188,21 @@ func _advise(p: Planet, war: War) -> void:
 			"Our energy is running out. Solar Arrays, Wind Turbines or a Reactor would help."):
 		return
 	if not war.asteroids.is_empty() and once("asteroid", "An asteroid! Tap it for ore, or swipe it towards the enemy."):
+		return
+	if war.closeness() > 0.03 and p.count(Balance.Kind.SHIP, false) == 0 and p.build_problem(Balance.Kind.SHIP) == "":
+		if once("ship", "We have a whole ocean! Build a Warship. It keeps sailing, so it is much harder to hit than a Cannon."):
+			return
+	for b in p.buildings:
+		if b.kind == Balance.Kind.SHIELD and b.is_active() and b.tiers[2] == 0 and war.closeness() > 0.06:
+			if once("radius", "Our Shield Dome can grow. The blue Radius path makes it cover more buildings. Tap the dome to see the circle."):
+				return
+	if not p.ready_missiles().is_empty() and once("nuke_ready",
+			"The nuclear missile is ready. Choose your target first, then tap LAUNCH. It flies slowly, but nothing hits harder."):
+		return
+	if p.nuclear and once("nuke_base", "I know how to build it! Tap a Military Base with Weapons Factory tier 3. It has a silo for the missile."):
+		return
+	if war.closeness() > 0.12 and p.tech.weapons >= 3 and p.count(Balance.Kind.LAB) > 0 and once("nuke_plan",
+			"There is one weapon stronger than all others. Bring my Lab to Ballistics tier 3 and I can start the nuclear program."):
 		return
 	if war.closeness() > 0.08 and not war.planets[2].arrived:
 		if once("second", "I'm picking up another tear. A second planet is coming. Get your shields up!"):

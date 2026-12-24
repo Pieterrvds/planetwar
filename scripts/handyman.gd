@@ -24,6 +24,15 @@ func tick(delta: float) -> void:
 			_stop()
 
 
+## Seconds until his job is done, the walk included.
+func time_left() -> float:
+	if site == null:
+		return 0.0
+	var way := maxf(0.0, dir.angle_to(Planet.beside(site.dir, dir)) - 0.02)
+	var walk := way * Balance.PLANET_RADIUS / (Balance.WALK_SPEED * _speed * 2.0)
+	return walk + (1.0 - site.health) * site.max_hp() / float(hut.stats.fix)
+
+
 func _stop() -> void:
 	site = null
 	at_work = false

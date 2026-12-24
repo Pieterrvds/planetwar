@@ -7,6 +7,9 @@ signal repair_pressed
 signal rebuild_pressed
 signal sell_pressed
 signal research_pressed(field: String)
+signal nuclear_pressed
+signal missile_pressed
+signal launch_pressed
 signal closed
 
 var building: Building
@@ -21,6 +24,12 @@ var _sell_armed := false
 var _paths: Array[Dictionary] = []
 var _lab: Control
 var _fields := {}
+var _nuke: Control
+var _nuke_title: Label
+var _nuke_text: Label
+var _nuke_bar: ProgressBar
+var _nuke_button: Button
+var _nuke_act := Callable()
 
 
 func _init() -> void:
@@ -45,7 +54,7 @@ func _init() -> void:
 	_health_text = Ui.label(life, "", 21)
 	_health = Ui.bar(life, 16, Ui.GREEN)
 	_repair = Ui.button(care, "REPAIR", 23, _on_repair, Ui.GREEN, Color("17402a"))
-	_repair.custom_minimum_size = Vector2(196, 64)
+	_repair.custom_minimum_size = Vector2(214, 64)
 	_sell = Ui.button(care, "", 21, _on_sell)
 	_sell.custom_minimum_size = Vector2(140, 64)
 
@@ -56,6 +65,18 @@ func _init() -> void:
 		b.custom_minimum_size.y = 84
 		_fields[field] = b
 
+	_nuke = Ui.panel(all, Color("2b2408"), Color("ffd21f"), 8)
+	var atom := Ui.row(_nuke, 10)
+	atom.add_child(Icon.new("nuke", 50))
+	var words := Ui.column(atom, 1)
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.alignment = BoxContainer.ALIGNMENT_CENTER
+	_nuke_title = Ui.label(words, "", 22, Color("ffd21f"), true)
+	_nuke_text = Ui.label(words, "", 19)
+	_nuke_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_nuke_bar = Ui.bar(words, 11, Color("ffd21f"))
+	_nuke_button = Ui.button(atom, "", 21, func() -> void: _nuke_act.call(), Color("ffd21f"), Color("5a4300"))
+	_nuke_button.custom_minimum_size = Vector2(196, 62)
 	var paths := Ui.row(all, 8)
 	for i in 3:
 		_paths.append(_path_card(paths, i))
@@ -64,13 +85,13 @@ func _init() -> void:
 func _path_card(parent: Node, path: int) -> Dictionary:
 	var b := Button.new()
 	Ui.style(b)
-	b.custom_minimum_size = Vector2(0, 254)
+	b.custom_minimum_size = Vector2(0, 372)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.pressed.connect(func() -> void: upgrade_pressed.emit(path))
 	parent.add_child(b)
 	var box := Ui.column(b, 2)
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
-	var title := Ui.centered(Ui.label(box, "", 19, Ui.BLUE))
+	var title := Ui.centered(Ui.label(box, "", 21, Upgrades.COLORS[path], true))
 	var pips := Ui.row(box, 5)
 	pips.alignment = BoxContainer.ALIGNMENT_CENTER
 	var dots: Array[Panel] = []
@@ -80,6 +101,16 @@ func _path_card(parent: Node, path: int) -> Dictionary:
 		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pips.add_child(dot)
 		dots.append(dot)
+	# What it will look like.
+	var photo := Photo.new()
+	add_child(photo)
+	var picture := TextureRect.new()
+	picture.texture = photo.get_texture()
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	picture.custom_minimum_size.y = 118
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(picture)
 	var name_label := Ui.centered(Ui.label(box, "", 24, Ui.TEXT, true))
 	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var text := Ui.centered(Ui.label(box, "", 20, Ui.DIM))
@@ -90,7 +121,7 @@ func _path_card(parent: Node, path: int) -> Dictionary:
 	var icon := Icon.new("ore", 24)
 	price.add_child(icon)
 	var cost := Ui.label(price, "", 24, Ui.TEXT, true)
-	return {"button": b, "title": title, "dots": dots, "name": name_label, "text": text, "icon": icon, "cost": cost}
+	return {"button": b, "title": title, "dots": dots, "name": name_label, "text": text, "icon": icon, "cost": cost, "photo": photo, "picture": picture}
 
 
 func open(b: Building) -> void:
@@ -109,8 +140,49 @@ func refresh(planet: Planet) -> void:
 	_lab.visible = b.kind == Balance.Kind.LAB and b.is_active()
 	if _lab.visible:
 		_refresh_lab(planet)
+	_nuke.visible = b.is_active() and b.kind in [Balance.Kind.LAB, Balance.Kind.BASE]
+	if _nuke.visible:
+		_refresh_nuke(planet, b)
 	for path in 3:
 		_refresh_path(planet, b, path)
+
+
+func _refresh_nuke(planet: Planet, b: Building) -> void:
+	var lab := b.kind == Balance.Kind.LAB
+	var problem := planet.nuclear_problem(b) if lab else planet.missile_problem(b)
+	var share := -1.0
+	_nuke_title.text = "NUCLEAR PROGRAM" if lab else "NUCLEAR SILO"
+	_nuke_act = nuclear_pressed.emit if lab else missile_pressed.emit
+	_nuke_button.show()
+	_nuke_button.disabled = problem != ""
+	_nuke_text.text = problem
+	if lab:
+		_nuke_button.text = "START  %s ore" % Ui.number(planet.nuclear_research_price())
+		if planet.nuclear:
+			_nuke_text.text = "Done. Build the missile in a Military Base"
+			_nuke_button.hide()
+		elif planet.project == Planet.NUCLEAR:
+			var all: float = Balance.NUKE.research * planet.price
+			share = 1.0 - planet.project_left / all
+			_nuke_text.text = "%s left" % Ui.clock(planet.project_left / maxf(planet.totals.science, 0.01))
+			_nuke_button.hide()
+		elif problem == "":
+			_nuke_text.text = "Find out how to build a nuclear missile"
+	elif b.has_missile():
+		_nuke_text.text = "The missile is ready"
+		_nuke_button.text = "LAUNCH"
+		_nuke_button.disabled = false
+		_nuke_act = launch_pressed.emit
+	elif b.warhead >= 0.0:
+		share = b.warhead
+		_nuke_text.text = "Building the missile, %s left" % Ui.clock((1.0 - b.warhead) * Balance.NUKE.time)
+		_nuke_button.hide()
+	else:
+		_nuke_button.text = "BUILD  %s ore\n%d energy" % [Ui.number(planet.missile_price()), Balance.NUKE.energy]
+		if problem == "":
+			_nuke_text.text = "Very slow, enormous damage and a huge crater"
+	_nuke_bar.visible = share >= 0.0
+	_nuke_bar.value = maxf(share, 0.0)
 
 
 func _refresh_health(planet: Planet, b: Building) -> void:
@@ -133,14 +205,17 @@ func _refresh_health(planet: Planet, b: Building) -> void:
 		if b.health >= 0.995:
 			_repair.text = "UNDAMAGED"
 			_repair.disabled = true
+		elif b.is_ship():
+			_repair.text = "CREW AT WORK %s" % Ui.clock(planet.repair_time(b))
+			_repair.disabled = true
 		elif planet.handymen.is_empty():
 			_repair.text = "NO HANDYMAN"
 			_repair.disabled = true
 		elif planet.being_repaired(b):
-			_repair.text = "HANDYMAN BUSY"
+			_repair.text = "REPAIRING %s" % Ui.clock(planet.repair_time(b))
 			_repair.disabled = true
 		elif b.wanted:
-			_repair.text = "ON THE WAY"
+			_repair.text = "NUMBER %d IN LINE" % planet.place_in_line(b)
 			_repair.disabled = true
 		else:
 			_repair.text = "REPAIR"
@@ -154,7 +229,9 @@ func _describe(planet: Planet, b: Building) -> String:
 		Balance.Kind.BASE: return "%d soldiers. In use: %d of %d" % [s.soldiers, planet.soldiers_used(), planet.soldiers()]
 		Balance.Kind.MINE: return "%.1f ore per second" % s.ore
 		Balance.Kind.SOLAR, Balance.Kind.WIND, Balance.Kind.REACTOR: return "%.1f energy per second" % s.energy
-		Balance.Kind.SHIELD: return "Absorbs %s for %d s" % [Ui.number(s.strength), s.time]
+		Balance.Kind.SHIELD:
+			var covered := planet.buildings.filter(func(o: Building) -> bool: return o.dir.angle_to(b.dir) < b.dome_angle()).size()
+			return "Absorbs %s for %d s. Radius %d m, covers %d buildings" % [Ui.number(s.strength), s.time, roundi(b.dome_angle() * 100.0), covered]
 		Balance.Kind.WORKSHOP: return "%d handyman, repairs %d per second" % [s.men, s.fix]
 	if not b.manned:
 		return "No soldiers to operate it"
@@ -185,11 +262,21 @@ func _refresh_path(planet: Planet, b: Building, path: int) -> void:
 	var closed_off := Upgrades.blocked(b.tiers, path) != ""
 	card.title.text = Upgrades.path_name(b.kind, path)
 	for i in Upgrades.TIERS:
-		var color := Ui.GOLD if i < b.tiers[path] else Color(1, 1, 1, 0.14)
+		var color: Color = Upgrades.COLORS[path] if i < b.tiers[path] else Color(1, 1, 1, 0.14)
 		if card.dots[i].get_meta("tint", Color.BLACK) != color:
 			card.dots[i].set_meta("tint", color)
 			card.dots[i].add_theme_stylebox_override("panel", Ui.box(color, color, 3, 0))
 	card.name.text = next[0]
+	# Show the building as it will be, or as it is when this path is finished or closed.
+	var then := b.tiers.duplicate()
+	if Upgrades.blocked(b.tiers, path) == "":
+		then[path] += 1
+		# Its own path may still be the smaller one. Show what the upgrade itself looks like.
+		if then[path] < then.max():
+			then = [0, 0, 0]
+			then[path] = b.tiers[path] + 1
+	card.photo.shoot(b.kind, then)
+	card.picture.modulate = Color(1, 1, 1, 0.35) if closed_off else Color.WHITE
 	card.text.text = next[1]
 	card.icon.visible = not closed_off and problem != "Needs research"
 	if closed_off:
@@ -203,10 +290,10 @@ func _refresh_path(planet: Planet, b: Building, path: int) -> void:
 		card.cost.text = Ui.number(planet.upgrade_cost(b, path))
 	card.cost.modulate = Ui.RED if problem == "Not enough ore" else (Color.WHITE if problem == "" else Ui.DIM)
 	card.button.modulate = Color.WHITE if problem in ["", "Not enough ore"] else Color(1, 1, 1, 0.55)
-	var edge := Ui.GOLD if problem == "" else Ui.EDGE
+	var edge: Color = Upgrades.COLORS[path] if problem == "" else Ui.EDGE
 	if card.get("edge") != edge:
 		card["edge"] = edge
-		Ui.style(card.button, edge)
+		Ui.style(card.button, edge, Ui.GLASS.lerp(Color(edge, 0.9), 0.14) if problem == "" else Ui.GLASS)
 
 
 func _on_repair() -> void:
