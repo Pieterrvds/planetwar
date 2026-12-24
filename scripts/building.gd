@@ -280,6 +280,7 @@ func _refresh_look() -> void:
 		_rotor.position = Vector3.ZERO if is_ship() else BuildingModels.spinner_spot(kind, tiers)
 		_rotor.material_override = _base.material_override
 		_rotor.visible = kind == Balance.Kind.WIND or not ruined
+	cast_shadows(get_parent() is not Planet or get_parent().has_detail())
 	if is_ship():
 		# A lost ship lies half under water with its bow up.
 		_body.rotation = Vector3(0.42, 0.0, 0.3) if ruined else Vector3.ZERO
@@ -294,6 +295,12 @@ func _refresh_look() -> void:
 	elif not ruined and _smoke != null:
 		_smoke.queue_free()
 		_smoke = null
+
+
+func cast_shadows(on: bool) -> void:
+	for part: MeshInstance3D in [_base, _turret, _rotor, _missile]:
+		if part:
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _show_progress() -> void:

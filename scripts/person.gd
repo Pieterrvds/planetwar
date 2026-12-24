@@ -33,8 +33,13 @@ func setup(planet: Planet, start: Vector3, pose: Callable) -> void:
 	_target = start
 	_pose = pose
 	_strike(Models.Pose.STAND)
+	shadow(planet.has_people_shadows())
 	_ground = planet.terrain.surface_radius(dir)
 	_place(0.0)
+
+
+func shadow(on: bool) -> void:
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func panic() -> void:

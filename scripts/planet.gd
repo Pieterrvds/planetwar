@@ -140,17 +140,43 @@ func _tick_people(delta: float) -> void:
 
 
 ## Hides the small things when the planet is seen from far away.
+var _people_shadows := true
+
+
 func set_detail(on: bool) -> void:
 	if on == _detail:
 		return
 	_detail = on
 	terrain.upload_pause = 0.25 if on else 1.0
+	# Planets in the distance do without shadows, which halves the work for a phone.
+	terrain.cast_shadows(on)
+	for b in buildings:
+		b.cast_shadows(on)
 	if _trees:
 		_trees.visible = on
 	for p in people:
 		p.visible = on
 	for h in handymen:
 		h.visible = on
+
+
+func has_people_shadows() -> bool:
+	return _people_shadows
+
+
+func has_detail() -> bool:
+	return _detail
+
+
+## Shadows of people and trees are only worth it when you are close.
+func show_people_shadows(on: bool) -> void:
+	if on == _people_shadows:
+		return
+	_people_shadows = on
+	for who: Person in people + handymen:
+		who.shadow(on)
+	if _trees:
+		_trees.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 # --- Economy ---

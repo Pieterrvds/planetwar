@@ -324,6 +324,7 @@ func _update_detail() -> void:
 			continue
 		var distance := camera.global_position.distance_to(p.global_position)
 		p.set_detail(distance < 24.0)
+		p.show_people_shadows(distance < 9.0)
 		p.terrain.set_cloud_fade(clampf((distance - 7.0) / 9.0, 0.12, 1.0))
 
 

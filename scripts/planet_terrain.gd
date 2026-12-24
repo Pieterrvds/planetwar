@@ -98,6 +98,11 @@ func _process(delta: float) -> void:
 		_upload()
 
 
+func cast_shadows(on: bool) -> void:
+	if _ground:
+		_ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 func set_cloud_fade(amount: float) -> void:
 	if _clouds.material_override:
 		_clouds.material_override.set_shader_parameter("fade", amount)
