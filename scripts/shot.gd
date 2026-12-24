@@ -10,6 +10,11 @@ var info: Dictionary
 var reflected := false
 ## A guided missile follows this ship.
 var chase: Building
+## Shot at a troopship instead of a planet. A missed one flies on.
+var ship: Raid
+var at_ship := false
+var missed := false
+var _wide := Vector3.ZERO
 ## The whistle just before it lands was played.
 var heard := false
 ## The view has turned towards the place where it lands.
@@ -99,6 +104,15 @@ func let_go() -> void:
 	_trail = null
 
 
+func aim_at_ship(raid: Raid, miss: bool) -> void:
+	ship = raid
+	at_ship = true
+	missed = miss
+	_bend = 2.0
+	if miss:
+		_wide = Planet.random_dir() * randf_range(0.8, 1.6)
+
+
 func is_nuke() -> bool:
 	return info.has("nuke")
 
@@ -111,7 +125,7 @@ func seconds_left() -> float:
 ## Moves the shot. Returns true when it lands.
 func tick(delta: float) -> bool:
 	_time += delta / _duration
-	if _time >= 1.0:
+	if _time >= 1.0 or (at_ship and (not is_instance_valid(ship) or not ship.flying())):
 		return true
 	if is_instance_valid(chase) and not chase.ruined:
 		target_dir = target_dir.slerp(chase.dir, minf(1.0, delta * 1.6)).normalized()
@@ -120,12 +134,16 @@ func tick(delta: float) -> bool:
 	# Follow the target spot, so a turning planet is still hit in the right place.
 	var end := target.to_global(target_dir * Balance.PLANET_RADIUS)
 	var end_up := (target.global_basis * target_dir).normalized()
+	if at_ship:
+		end = ship.global_position + _wide
+		end_up = Vector3.ZERO
 	# Rockets climb slowly at first and gain speed on the way.
 	var along := _time if info.beam else lerpf(pow(_time, 1.7), _time, 0.35)
 	var p := _start.bezier_interpolate(_start + _start_up * _bend, end + end_up * _bend * 1.3, end, along)
 	# Never fly through the planet we came from, or through the one we are heading to.
 	p = _keep_outside(p, source.global_position, 0.8 * smoothstep(0.0, 0.12, along))
-	p = _keep_outside(p, target.global_position, 0.8 * (1.0 - smoothstep(0.85, 1.0, along)))
+	if not at_ship:
+		p = _keep_outside(p, target.global_position, 0.8 * (1.0 - smoothstep(0.85, 1.0, along)))
 	var move := p - position
 	position = p
 	if move.length_squared() > 0.000001:

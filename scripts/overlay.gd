@@ -6,6 +6,8 @@ var camera: ViewCamera
 var war: War
 var selected: Building
 var pulse := 0.0
+## The raid that is being planned, or null.
+var plan: RaidSheet
 var _paper := StyleBoxFlat.new()
 
 var _floats: Array[Dictionary] = []
@@ -79,6 +81,7 @@ func _draw() -> void:
 		_draw_target()
 		_draw_asteroids()
 		_draw_nukes()
+		_draw_raids()
 	for f in _floats:
 		var fade := clampf(3.0 - f.age * 2.0, 0.0, 1.0)
 		_write(f.at + Vector2(0, -70.0 * f.age), f.text, 34, Color(f.color, fade))
@@ -203,6 +206,68 @@ func _draw_nukes() -> void:
 		for i in 3:
 			draw_arc(c, r, pulse + TAU * i / 3.0, pulse + TAU * i / 3.0 + 1.4, 12, color, 4.0, true)
 		_write(c + Vector2(0, r + 30), Ui.clock(s.seconds_left()), 28, Ui.RED if danger else Color("ffd21f"))
+
+
+## Troopships in the sky and soldiers on the ground, with what is left of them.
+func _draw_raids() -> void:
+	var here := camera.focus if camera.view == ViewCamera.View.PLANET else null
+	for r in war.raids:
+		if r.over:
+			continue
+		var ours := r.home == war.player()
+		var color := Ui.BLUE if ours else (Ui.RED if r.foe == war.player() else Ui.GOLD)
+		if r.flying():
+			if camera.is_position_behind(r.global_position) or _hidden(r.global_position):
+				continue
+			var c := camera.unproject_position(r.global_position)
+			var size := maxf(30.0, camera.unproject_position(r.global_position + camera.basis.x * 0.45).distance_to(c))
+			for i in 3:
+				draw_arc(c, size, -pulse + TAU * i / 3.0, -pulse + TAU * i / 3.0 + 1.3, 12, Color(color, 0.9), 3.5, true)
+			_bar(c + Vector2(0, size + 12), 84.0, r.hp / r.max_hp, Ui.health_color(r.hp / r.max_hp))
+			_write(c + Vector2(0, size + 46), "%d soldiers  %s" % [r.crew, Ui.clock(r.seconds_left())], 23, color)
+		elif r.foe == here:
+			var ship := here.to_global(r.landing * (Balance.PLANET_RADIUS + 0.45))
+			if faces_us(here, ship, 0.05):
+				_write(camera.unproject_position(ship) + Vector2(0, -26), "%d against %d" % [r.on_ground(), r.defenders()], 26, color)
+			if is_instance_valid(r.goal) and not r.done and faces_us(here, r.goal.global_position, 0.05):
+				var at := camera.unproject_position(r.goal.global_position + (here.global_basis * r.goal.dir).normalized() * 0.35)
+				_bar(at, 90.0, r.charge, Ui.GOLD)
+				_write(at + Vector2(0, -8), "SABOTAGE" if r.job == Raid.Job.SABOTAGE else "STEALING", 21, Ui.GOLD)
+	if plan != null and plan.visible and here == plan.foe and is_instance_valid(plan.goal):
+		_draw_plan(here)
+
+
+## Is a planet in the way?
+func _hidden(at: Vector3) -> bool:
+	for p in war.planets:
+		if p.in_play() and not Geometry3D.segment_intersects_sphere(at, camera.global_position, p.global_position, Balance.PLANET_RADIUS * 0.98).is_empty():
+			return true
+	return false
+
+
+func _bar(at: Vector2, wide: float, share: float, color: Color) -> void:
+	var frame := Rect2(at - Vector2(wide * 0.5, 0), Vector2(wide, 9))
+	draw_rect(frame.grow(2), Color(0, 0, 0, 0.7))
+	frame.size.x *= clampf(share, 0.0, 1.0)
+	draw_rect(frame, color)
+
+
+## Where the ship lands, the way the soldiers walk and what they go for.
+func _draw_plan(planet: Planet) -> void:
+	for i in 13:
+		var at := planet.to_global(plan.landing.slerp(plan.goal.dir, i / 12.0) * (Balance.PLANET_RADIUS + 0.12))
+		if faces_us(planet, at, 0.02):
+			draw_circle(camera.unproject_position(at), 5.5, Color(0, 0, 0, 0.6))
+			draw_circle(camera.unproject_position(at), 4.0 + 1.5 * maxf(0.0, sin(pulse * 6.0 - i * 0.7)), Ui.GOLD)
+	for spot: Array in [[plan.landing, "LANDING", Ui.GREEN], [plan.goal.dir, "TARGET", Ui.RED]]:
+		var at := planet.to_global(spot[0] * (Balance.PLANET_RADIUS + 0.12))
+		if not faces_us(planet, at, 0.02):
+			continue
+		var c := camera.unproject_position(at)
+		var r := clampf(300.0 / camera.zoom, 22.0, 56.0) * (1.0 + 0.08 * sin(pulse * 5.0))
+		for i in 4:
+			draw_arc(c, r, pulse + i * PI / 2 + 0.2, pulse + (i + 1) * PI / 2 - 0.2, 12, spot[2], 4.0, true)
+		_write(c + Vector2(0, r + 24 if spot[1] == "TARGET" else -r - 10), spot[1], 23, spot[2])
 
 
 ## A bright ring and a name, so you see at once which building you picked.

@@ -70,6 +70,11 @@ func _connect_hud() -> void:
 			hud.say("Slow motion", Ui.BLUE))
 	hud.handymen_pressed.connect(show_handymen)
 	hud.launch_pressed.connect(launch_nuke)
+	hud.guard_pressed.connect(_on_guard)
+	hud.watch_pressed.connect(func() -> void: watch(war.raid_from(war.player())))
+	hud.raid_sheet.closed.connect(close_sheets)
+	hud.raid_sheet.launch_pressed.connect(launch_raid)
+	hud.overlay.plan = hud.raid_sheet
 	hud.list_pressed.connect(func() -> void:
 		Sound.play("click")
 		placing = -1
@@ -116,6 +121,11 @@ func _connect_hud() -> void:
 			Sound.play("tap_cannon")
 			hud.say("The missile is being built in its silo", Color("ffd21f"), 4.0))
 	sheet.launch_pressed.connect(launch_nuke)
+	sheet.troopship_pressed.connect(func() -> void:
+		if war.player().order_troopship(sheet.building):
+			Sound.play("tap_pad")
+			hud.say("The troopship is being built", Ui.GOLD, 4.0))
+	sheet.raid_pressed.connect(plan_raid)
 	hud.menus.start_pressed.connect(func(length: int, level: int) -> void: _reload({"length": length, "difficulty": level}))
 	hud.menus.continue_pressed.connect(func() -> void: _reload({"continue": true}))
 	hud.menus.resume_pressed.connect(resume)
@@ -159,6 +169,8 @@ func _begin() -> void:
 	war.shot_fired.connect(_on_shot_fired)
 	war.shot_landed.connect(_on_shot_landed)
 	war.nuke_launched.connect(_on_nuke_launched)
+	war.raid_news.connect(_on_raid_news)
+	war.raid_hit.connect(_on_raid_hit)
 	war.event_started.connect(func(kind: String) -> void: Sound.play("quake" if kind == "surge" else "alarm", -4.0))
 	for p in war.planets:
 		p.struck.connect(_on_struck.bind(p))
@@ -317,7 +329,7 @@ func _scare(p: Planet, dir: Vector3, size: float) -> void:
 func _aim_weapons() -> void:
 	for p in war.planets:
 		if p.in_play() and p.target != null:
-			p.aim_weapons(p.target.global_position)
+			p.aim_weapons(p.guard.global_position if war.can_hit_ship(p) else p.target.global_position)
 
 
 func _update_detail() -> void:
@@ -394,10 +406,13 @@ func visit(p: Planet) -> void:
 		return
 	Sound.play("click")
 	placing = -1
+	var planning := hud.raid_sheet.visible and p != war.player()
 	close_sheets()
 	camera.view = ViewCamera.View.PLANET
 	camera.focus = p
 	camera.zoom = ViewCamera.START
+	if planning:
+		_plan_for(p)
 	if p != war.player():
 		hud.lotte.told["target"] = true
 
@@ -459,7 +474,7 @@ func launch_at(dir: Vector3) -> void:
 
 ## Names of the sounds in the order of Balance.Kind.
 const TAPS := ["tap_house", "tap_lab", "tap_base", "tap_mine", "tap_solar", "tap_cannon", "tap_laser", "tap_shield",
-	"tap_workshop", "tap_wind", "tap_reactor", "ship_horn"]
+	"tap_workshop", "tap_wind", "tap_reactor", "ship_horn", "tap_pad"]
 
 
 func select(b: Building) -> void:
@@ -546,6 +561,193 @@ func launch_nuke() -> void:
 		_refuse("There is nobody to fire at yet")
 	elif war.launch_nuke(war.player()):
 		close_sheets()
+
+
+# --- Raids ---
+
+func plan_raid() -> void:
+	var me := war.player()
+	var foe := me.target
+	var problem := war.raid_problem(me, foe, Balance.RAID.fewest)
+	if problem != "":
+		_refuse(problem)
+		return
+	visit(foe)
+	_plan_for(foe)
+
+
+## Opens the plan with a target that you can see.
+func _plan_for(foe: Planet) -> void:
+	var sheet := hud.raid_sheet
+	sheet.open(foe, war.player().raid_seats())
+	if sheet.goal != null:
+		return
+	var front := (foe.global_basis.inverse() * Vector3(0, 0.25, 0.97)).normalized()
+	var all := foe.buildings.filter(func(b: Building) -> bool: return b.is_active() and not b.is_ship())
+	all.sort_custom(func(a: Building, b: Building) -> bool: return a.dir.dot(front) > b.dir.dot(front))
+	for b: Building in all.slice(0, 8):
+		if sheet.choose(b, _near_side(foe)) == "":
+			if (foe.global_basis * b.dir).normalized().z < 0.6:
+				_turn_to(b.dir, foe)
+			return
+
+
+## The part of a planet that is closest to the camera, a bit below the middle.
+func _near_side(p: Planet) -> Vector3:
+	return (p.global_basis.inverse() * Vector3(0, -0.5, 0.87)).normalized()
+
+
+func _tap_plan(at: Vector2) -> void:
+	var sheet := hud.raid_sheet
+	var b := building_at(sheet.foe, at)
+	var problem := ""
+	if b != null:
+		problem = sheet.choose(b, _near_side(sheet.foe))
+	else:
+		var ground := ground_at(sheet.foe, at)
+		if ground == Vector3.ZERO:
+			return
+		if sheet.goal == null:
+			problem = "Tap a building first"
+		else:
+			problem = sheet.foe.landing_problem(ground, sheet.goal.dir)
+			if problem == "":
+				sheet.landing = ground
+	if problem != "":
+		_refuse(problem)
+	else:
+		Sound.play("place")
+		Sound.buzz(25)
+
+
+func launch_raid() -> void:
+	var sheet := hud.raid_sheet
+	var me := war.player()
+	var problem := war.raid_problem(me, sheet.foe, sheet.crew())
+	if problem == "" and not is_instance_valid(sheet.goal):
+		problem = "Choose a target"
+	if problem == "":
+		problem = sheet.foe.landing_problem(sheet.landing, sheet.goal.dir)
+	if problem != "":
+		_refuse(problem)
+		return
+	var pad := me.launch_pad()
+	var goal := sheet.goal
+	close_sheets()
+	# See it leave.
+	visit(me)
+	_turn_to(pad.dir)
+	war.send_raid(me, sheet.foe, sheet.job, sheet.crew(), sheet.landing, goal)
+
+
+## Shows where a troopship or its soldiers are.
+func watch(r: Raid) -> void:
+	if r == null or state != State.PLAYING:
+		return
+	if r.phase == Raid.Phase.GROUND:
+		if camera.view != ViewCamera.View.PLANET or camera.focus != r.foe:
+			visit(r.foe)
+		camera.zoom = minf(camera.zoom, 7.2)
+		_turn_to(r.landing.slerp(r.goal.dir, 0.4) if is_instance_valid(r.goal) else r.landing, r.foe, Vector3(0, 0.2, 0.98))
+	elif camera.view != ViewCamera.View.MAP:
+		show_map()
+
+
+func _on_guard() -> void:
+	var r := war.raid_on(war.player())
+	if r == null:
+		return
+	if r.phase == Raid.Phase.GROUND:
+		watch(r)
+		return
+	var me := war.player()
+	me.guard = null if me.guard == r else r
+	Sound.play("tap_cannon" if me.guard else "click")
+	Sound.buzz(25)
+
+
+func _raid_at(at: Vector2) -> Raid:
+	for r in war.raids:
+		if r.foe == war.player() and r.flying() and not camera.is_position_behind(r.global_position) \
+				and camera.unproject_position(r.global_position).distance_to(at) < 52.0:
+			return r
+	return null
+
+
+func _on_raid_hit(r: Raid) -> void:
+	Effects.explosion(self, r.global_position, Planet.random_dir(), 0.35)
+	Sound.play("explosion", _volume_for(r.foe) - 5.0)
+
+
+func _on_raid_news(r: Raid, what: String) -> void:
+	var ours := r.home == war.player()
+	var theirs := r.foe == war.player()
+	var foe_name: String = r.foe.palette.name
+	var home_name: String = r.home.palette.name
+	match what:
+		"left":
+			r.rifle.connect(_on_rifle.bind(r))
+			Sound.play("troopship", _volume_for(r.home) + 1.0)
+			if camera.view == ViewCamera.View.PLANET and camera.focus == r.home:
+				Effects.launch(self, r.global_position, (r.global_position - r.home.global_position).normalized(), 2.0)
+				camera.shake = maxf(camera.shake, 0.45)
+			if ours:
+				Sound.buzz(250)
+				hud.say("%d soldiers are on their way to %s" % [r.crew, foe_name], Ui.BLUE, 5.0)
+			elif theirs:
+				Sound.play("alarm")
+				Sound.buzz(500)
+				hud.say("%s sends a troopship with %d soldiers!" % [home_name, r.crew], Ui.RED, 6.0)
+				if not hud.lotte.once("raid", "A troopship from %s! Tap the red bar and all our weapons aim at it once it is in range. Domes do not stop soldiers." % home_name):
+					hud.lotte.say("%s sends another troopship. Shoot it down, or get ready to fight on the ground!" % home_name)
+			else:
+				hud.say("%s sends a troopship to %s" % [home_name, foe_name], Ui.GOLD, 4.0)
+		"landed":
+			if ours or theirs:
+				var up := (r.foe.global_basis * r.landing).normalized()
+				Effects.launch(self, r.foe.to_global(r.landing * (Balance.PLANET_RADIUS + 0.1)), up, 1.8)
+				Sound.play("troopship_land", _volume_for(r.foe) + 1.0)
+				Sound.buzz(200)
+				hud.say("%d soldiers have landed on %s" % [r.crew, foe_name] if ours else "%d raiders have landed!" % r.crew, Ui.BLUE if ours else Ui.RED, 5.0)
+				# Watch your own landing, unless you are busy.
+				if ours and placing < 0 and not hud.sheet_open():
+					watch(r)
+		"job":
+			var tale := "%s sabotaged" % r.goal.title() if r.job == Raid.Job.SABOTAGE else "%s ore stolen" % Ui.number(r.loot())
+			if ours:
+				Sound.play("upgrade_big")
+				hud.say("%s! Now get back to the ship" % tale, Ui.GREEN, 5.0)
+			elif theirs:
+				Sound.play("ore" if r.job == Raid.Job.STEAL else "error")
+				hud.say("%s! They run back to their ship" % tale, Ui.RED, 5.0)
+		"leaving":
+			Sound.play("troopship", _volume_for(r.foe) - 1.0)
+			if theirs and r.loot() > 0:
+				hud.say("Shoot the troopship down and we get our ore back!", Ui.GOLD, 5.0)
+		"home":
+			if ours:
+				Sound.play("troopship_land", _volume_for(r.home))
+				Sound.play("win", -8.0)
+				Sound.buzz(150)
+				hud.say("%d soldiers are home%s" % [r.crew, " with %s ore!" % Ui.number(r.loot()) if r.loot() > 0 else ""], Ui.GREEN, 5.0)
+		"shot_down":
+			Effects.explosion(self, r.global_position, Planet.random_dir(), 1.5)
+			Sound.play("big_boom", _volume_for(r.foe) + 1.0)
+			if ours or theirs:
+				Sound.buzz(400)
+				hud.say("Our troopship was shot down" if ours else "The troopship is shot down!", Ui.RED if ours else Ui.GREEN, 5.0)
+		"lost":
+			if ours:
+				hud.say("None of our soldiers made it back", Ui.RED, 5.0)
+			elif theirs:
+				Sound.play("built")
+				hud.say("The raiders are defeated!", Ui.GREEN, 5.0)
+
+
+func _on_rifle(at: Vector3, r: Raid) -> void:
+	Sound.play("gunfire", _volume_for(r.foe) - 9.0, randf_range(0.85, 1.2))
+	if randf() < 0.3 and camera.view == ViewCamera.View.PLANET and camera.focus == r.foe:
+		Effects.explosion(self, at + (at - r.foe.global_position).normalized() * 0.09, (at - r.foe.global_position).normalized(), 0.05)
 
 
 func _refuse(why: String) -> void:
@@ -849,6 +1051,12 @@ func _tap(at: Vector2) -> void:
 			visit(p)
 		return
 	var me := war.player()
+	if hud.raid_sheet.visible and camera.focus == hud.raid_sheet.foe:
+		_tap_plan(at)
+		return
+	if _raid_at(at) != null:
+		_on_guard()
+		return
 	if camera.focus == me and placing == Balance.Kind.SHIP:
 		var water := ground_at(me, at)
 		if water != Vector3.ZERO:

@@ -49,6 +49,14 @@ var project_left := 0.0
 ## The Lab has worked out how to build a nuclear missile.
 var nuclear := false
 var nukes_fired := 0
+var raids_sent := 0
+## How often enemies landed here. People learn: every time there are more guards.
+var raids_seen := 0
+## Soldiers who are on a raid, and those who still have to be replaced.
+var away := 0
+var fallen := 0.0
+## An enemy troopship to shoot at instead of the target.
+var guard: Raid
 
 ## What this planet fires at.
 var target: Planet
@@ -115,6 +123,11 @@ func tick(delta: float) -> void:
 		project_left -= totals.science * delta
 		if project_left <= 0.0:
 			_finish_research()
+	if fallen > 0.0:
+		var short := ceili(fallen)
+		fallen = maxf(0.0, fallen - delta / float(Balance.RAID.recruit))
+		if ceili(fallen) != short:
+			recount()
 	for b in buildings:
 		b.tick(delta)
 		if not b.is_built() and not b.ruined:
@@ -225,8 +238,20 @@ func people_capacity() -> int:
 	return Balance.BASE_PEOPLE + int(totals.people)
 
 
-func soldiers() -> int:
+## Every soldier this planet has places for.
+func army() -> int:
 	return Balance.FREE_SOLDIERS + int(totals.soldiers)
+
+
+## The ones who are here and ready.
+func soldiers() -> int:
+	return maxi(0, army() - away - ceili(fallen))
+
+
+func set_away(number: int) -> void:
+	if away != number:
+		away = number
+		recount()
 
 
 func soldiers_used() -> int:
@@ -258,7 +283,14 @@ func build_problem(kind: Balance.Kind) -> String:
 		return "No more than %d buildings" % most_buildings
 	elif free_slots(kind).is_empty():
 		return "Your planet is full" if free_slots(Balance.Kind.WIND).is_empty() else "No room for something this big"
-	if Balance.is_weapon(kind) and soldiers_used() + Balance.CREW > soldiers():
+	if kind == Balance.Kind.PAD:
+		if count(kind, false) > 0:
+			return "One Launch Pad is enough"
+		if tech.weapons < Balance.RAID.tier:
+			return "Research Weapons tier %d first" % Balance.RAID.tier
+		if count(Balance.Kind.BASE) == 0:
+			return "Build a Military Base first"
+	if Balance.is_weapon(kind) and soldiers_used() + Balance.CREW > army():
 		return "Not enough soldiers. Build a Military Base"
 	if ore < building_cost(kind):
 		return "Not enough ore yet"
@@ -662,6 +694,121 @@ func ready_missiles() -> Array[Building]:
 	return buildings.filter(func(b: Building) -> bool: return b.has_missile())
 
 
+# --- Raids ---
+
+## The Launch Pad when it works, or null.
+func launch_pad() -> Building:
+	for b in buildings:
+		if b.kind == Balance.Kind.PAD and b.is_active():
+			return b
+	return null
+
+
+func troopship_price() -> int:
+	return roundi(Balance.RAID.ore * price)
+
+
+## Why this Launch Pad cannot start on a troopship, or "".
+func troopship_problem(pad: Building) -> String:
+	if not pad.is_active() or pad.craft >= 0.0:
+		return "Busy"
+	if away > 0:
+		return "Your troopship is still out there"
+	if ore < troopship_price():
+		return "Not enough ore"
+	if energy < Balance.RAID.energy:
+		return "Not enough energy"
+	return ""
+
+
+func order_troopship(pad: Building) -> bool:
+	if troopship_problem(pad) != "":
+		return false
+	ore -= troopship_price()
+	energy -= Balance.RAID.energy
+	pad.craft = 0.0
+	return true
+
+
+## The most soldiers that can go along now.
+func raid_seats() -> int:
+	var pad := launch_pad()
+	return mini(int(pad.stats.seats), soldiers()) if pad else 0
+
+
+## Why a troopship cannot land here on its way to `goal`, or "".
+func landing_problem(at: Vector3, goal: Vector3) -> String:
+	if not terrain.is_land(at):
+		return "The ship cannot land on water"
+	for b in buildings:
+		if b.dir.angle_to(at) < b.room() + 0.055:
+			return "Too close to a building"
+	for i in 8:
+		if not terrain.is_land(at.lerp(goal, i / 8.0).normalized()):
+			return "There is water in between"
+	return ""
+
+
+## The best place to land close to `wish`, with a dry way to the building. Zero when there is none.
+func landing_near(wish: Vector3, goal: Vector3) -> Vector3:
+	var side := wish.cross(Vector3.RIGHT if absf(wish.x) < 0.9 else Vector3.UP).normalized()
+	for ring in 16:
+		var amount := maxi(1, ring * 5)
+		for i in amount:
+			var at := wish.rotated(side, 0.055 * ring).rotated(wish, TAU * i / amount).normalized()
+			if landing_problem(at, goal) == "":
+				return at
+	return Vector3.ZERO
+
+
+## The closest building that works, ships not counted.
+func nearest_building(dir: Vector3) -> Building:
+	var best: Building = null
+	for b in buildings:
+		if b.is_active() and not b.is_ship() and (best == null or b.dir.dot(dir) > best.dir.dot(dir)):
+			best = b
+	return best
+
+
+## Where the defenders come from when enemies land: every Military Base sends some, and there are always a few close by.
+func guards(landed: Vector3) -> Array[Vector3]:
+	var spots: Array[Vector3] = []
+	var bases := buildings.filter(func(b: Building) -> bool: return b.kind == Balance.Kind.BASE and b.is_active())
+	bases.sort_custom(func(a: Building, b: Building) -> bool: return a.dir.dot(landed) > b.dir.dot(landed))
+	var near := nearest_building(landed)
+	if near != null:
+		for i in 2 + mini(raids_seen, 6):
+			spots.append(beside(near.dir, random_dir(), near.room() + 0.03))
+	for b: Building in bases:
+		for i in 3 + int(b.tiers[0]):
+			spots.append(beside(b.dir, landed + random_dir() * 0.4, b.room() + 0.02 + 0.012 * (i % 3)))
+	return spots.slice(0, mini(Balance.RAID.most_guards, soldiers()))
+
+
+## Barracks and Command train better defenders.
+func guard_strength() -> float:
+	return 1.0 + minf(1.0, 0.5 * float(totals.damage_share))
+
+
+func sabotage(b: Building) -> void:
+	_hurt(b, INF)
+
+
+## Raiders carry off ore. Returns how much they got.
+func rob(amount: float) -> float:
+	var taken := minf(amount, ore + 20.0 * ore_rate())
+	ore = maxf(0.0, ore - taken)
+	return taken
+
+
+func trooper_looks(number: int) -> Callable:
+	if PlanetTerrain.blind:
+		return Callable()
+	var suit: Color = palette.accent
+	var skin: Color = [palette.skin, Color(palette.skin).darkened(0.3), Color(palette.skin).lightened(0.15)][number % 3]
+	return func(_fine: bool) -> ArrayMesh: return Models.person(suit, skin, Models.Role.TROOPER, number % 4, false)
+
+
 # --- War ---
 
 func shot_energy(b: Building) -> float:
@@ -1000,7 +1147,7 @@ func to_save() -> Dictionary:
 	var c := terrain.craters.map(func(a: Array) -> Array: return [a[0].x, a[0].y, a[0].z, a[1]])
 	var q := basis.get_rotation_quaternion()
 	return {"seed": world_seed, "reality": reality, "prey": target.buildings.find(prey) if target and is_instance_valid(prey) else -1, "arrived": arrived, "hp": hp, "max_hp": max_hp, "ore": ore, "energy": energy, "population": population,
-		"income": income, "price": price, "tech": tech, "project": project, "project_left": project_left, "nuclear": nuclear, "nukes_fired": nukes_fired,
+		"income": income, "price": price, "tech": tech, "project": project, "project_left": project_left, "nuclear": nuclear, "nukes_fired": nukes_fired, "raids_sent": raids_sent, "raids_seen": raids_seen, "fallen": fallen,
 		"target": target.index if target else -1, "aim": [aim.x, aim.y, aim.z], "auto_fire": auto_fire,
 		"craters": c, "turn": [q.x, q.y, q.z, q.w],
 		"buildings": buildings.map(func(b: Building) -> Dictionary: return b.to_save())}
@@ -1021,6 +1168,9 @@ func from_save(d: Dictionary) -> void:
 	project_left = d.project_left
 	nuclear = d.get("nuclear", false)
 	nukes_fired = int(d.get("nukes_fired", 0))
+	raids_sent = int(d.get("raids_sent", 0))
+	raids_seen = int(d.get("raids_seen", 0))
+	fallen = d.get("fallen", 0.0)
 	aim = Vector3(d.aim[0], d.aim[1], d.aim[2])
 	auto_fire = d.auto_fire
 	basis = Basis(Quaternion(d.turn[0], d.turn[1], d.turn[2], d.turn[3]).normalized())

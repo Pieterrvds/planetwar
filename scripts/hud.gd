@@ -12,6 +12,8 @@ signal speed_chosen(speed: float)
 signal handymen_pressed
 signal list_pressed
 signal launch_pressed
+signal guard_pressed
+signal watch_pressed
 signal pause_pressed
 signal skip_pressed
 signal anywhere_pressed
@@ -21,6 +23,7 @@ var build_sheet := BuildSheet.new()
 var building_sheet := BuildingSheet.new()
 var handyman_sheet := HandymanSheet.new()
 var list_sheet := ListSheet.new()
+var raid_sheet := RaidSheet.new()
 var menus := Menus.new()
 var lotte := Lotte.new()
 
@@ -48,6 +51,9 @@ var _target_text: Label
 var _lower: VBoxContainer
 var _launch: Button
 var _launch_armed := 0.0
+## Troopships: the one that comes for you, and your own.
+var _alarm: Button
+var _ours: Button
 var _flash := ColorRect.new()
 
 
@@ -84,7 +90,7 @@ func _ready() -> void:
 
 
 func _sheets() -> Array[Control]:
-	return [build_sheet, building_sheet, handyman_sheet, list_sheet]
+	return [build_sheet, building_sheet, handyman_sheet, list_sheet, raid_sheet]
 
 
 # --- Called by the game ---
@@ -127,6 +133,8 @@ func refresh(delta: float, war: War, camera: ViewCamera, speed: float, placing: 
 		handyman_sheet.refresh(p)
 	if list_sheet.visible:
 		list_sheet.refresh(p)
+	if raid_sheet.visible:
+		raid_sheet.refresh(war)
 	var enemy := camera.focus if camera.view == ViewCamera.View.PLANET and camera.focus != p else null
 	_target_panel.visible = enemy != null and enemy.in_play()
 	if _target_panel.visible:
@@ -136,9 +144,10 @@ func refresh(delta: float, war: War, camera: ViewCamera, speed: float, placing: 
 	if _launch.visible:
 		_launch.text = "Tap again to launch!" if _launch_armed > 0.0 else ("LAUNCH NUKE AT %s" % String(p.target.palette.name).to_upper()
 			if p.target else "NUCLEAR MISSILE READY")
+	_refresh_raids(war)
 	_lower.visible = not sheet
 	_lower.offset_top = _lower.offset_bottom
-	lotte.lift = _lower.size.y + 10.0 if _lower.visible and (_launch.visible or _target_panel.visible) else 0.0
+	lotte.lift = _lower.size.y + 10.0 if _lower.visible and (_launch.visible or _target_panel.visible or _alarm.visible or _ours.visible) else 0.0
 	lotte.tick(delta, sheet or placing)
 	for s in _sheets():
 		# Shrink again when a row disappeared.
@@ -185,6 +194,37 @@ func _refresh_speed(speed: float) -> void:
 		for value: float in _speed_buttons:
 			Ui.style(_speed_buttons[value], edge if value == speed and edge != Ui.EDGE else (Ui.TEXT if value == speed else Ui.EDGE),
 				Color("12405c") if value == speed else Ui.GLASS)
+
+
+func _refresh_raids(war: War) -> void:
+	var r := war.raid_on(war.player())
+	_alarm.visible = r != null
+	if r != null:
+		var guarding := war.player().guard == r
+		var who := String(r.home.palette.name).to_upper()
+		match r.phase:
+			Raid.Phase.GROUND:
+				_alarm.text = "%d RAIDERS FROM %s ON OUR PLANET\nTap to see them" % [r.on_ground(), who]
+			_:
+				var range_text := "in range now" if r.in_range() else ("in range in %s" % Ui.clock(r.seconds_to_range()) if r.seconds_to_range() > 0.0 else "out of range")
+				_alarm.text = "%s %s\n%s" % ["TROOPSHIP OF %s" % who, "LANDS IN %s" % Ui.clock(r.seconds_left()) if r.phase == Raid.Phase.OUT else "FLEES",
+					"Our weapons aim at it, %s. Tap to stop" % range_text if guarding else "Tap to aim all weapons at it, %s" % range_text]
+		var edge := Ui.GREEN if guarding and r.flying() else Ui.RED
+		if _alarm.get_meta("edge", Color.BLACK) != edge:
+			_alarm.set_meta("edge", edge)
+			Ui.style(_alarm, edge, Color("17402a") if edge == Ui.GREEN else Color("4a1712"))
+	r = war.raid_from(war.player())
+	_ours.visible = r != null
+	if r != null:
+		match r.phase:
+			Raid.Phase.OUT:
+				_ours.text = "OUR TROOPSHIP LANDS IN %s\n%d soldiers on board, hull %d%%" % [Ui.clock(r.seconds_left()), r.crew, ceili(100.0 * r.hp / r.max_hp)]
+			Raid.Phase.GROUND:
+				_ours.text = "%d SOLDIERS ON %s, %d DEFENDERS\n%s" % [r.crew, String(r.foe.palette.name).to_upper(), r.defenders(),
+					"Back to the ship!" if r.done else "Mission %d%%. Tap to watch" % int(r.charge * 100.0)]
+			_:
+				_ours.text = "OUR TROOPSHIP IS HOME IN %s\n%d soldiers%s, hull %d%%" % [Ui.clock(r.seconds_left()), r.crew,
+					" with %s ore" % Ui.number(r.loot()) if r.loot() > 0 else "", ceili(100.0 * r.hp / r.max_hp)]
 
 
 func _refresh_handymen(p: Planet) -> void:
@@ -382,6 +422,10 @@ func _build_bottom() -> void:
 	var atom := Icon.new("nuke", 50)
 	_launch.add_child(atom)
 	atom.position = Vector2(14, 12)
+	_alarm = Ui.button(_lower, "", 22, guard_pressed.emit, Ui.RED, Color("4a1712"))
+	_ours = Ui.button(_lower, "", 22, watch_pressed.emit, Ui.BLUE, Color("12405c"))
+	for b: Button in [_alarm, _ours]:
+		b.custom_minimum_size.y = 76
 	_target_panel = Ui.panel(_lower, Ui.GLASS, Ui.RED, 12)
 	var line := Ui.row(_target_panel, 10)
 	_target_text = Ui.label(line, "", 23)

@@ -7,6 +7,8 @@ signal message(text: String, tone: String)
 signal shot_fired(from: Planet, weapon: Building)
 signal shot_landed(shot: Shot, result: String)
 signal nuke_launched(shot: Shot)
+signal raid_news(raid: Raid, what: String)
+signal raid_hit(raid: Raid)
 signal planet_lost(planet: Planet)
 signal event_started(kind: String)
 ## A planet is about to break through. The match waits until arrive() is called.
@@ -27,6 +29,7 @@ var planets: Array[Planet] = []
 var bots: Array[Bot] = []
 var shots: Array[Shot] = []
 var asteroids: Array[Asteroid] = []
+var raids: Array[Raid] = []
 var elapsed := 0.0
 var length := 1
 var difficulty := 1
@@ -78,7 +81,7 @@ func _after_setup() -> void:
 	var level: Dictionary = Balance.DIFFICULTIES[difficulty]
 	for i in range(1, planets.size()):
 		planets[i].most_buildings = level.buildings
-		bots.append(Bot.new(planets[i], level.pause, level.focus, level.nukes))
+		bots.append(Bot.new(planets[i], level.pause, level.focus, level.nukes, level.raids, level.watch))
 		planets[i].visible = planets[i].in_play()
 	_phase = Balance.phase(closeness())
 	_move_planets()
@@ -147,6 +150,9 @@ func step(delta: float) -> void:
 		b.tick(delta, self)
 	_auto_domes()
 	_move_shots(delta)
+	if over:
+		return
+	_tick_raids(delta)
 	_tick_asteroids(delta)
 	_tick_events(delta)
 	var phase := Balance.phase(closeness())
@@ -205,6 +211,15 @@ func launch(from: Planet, weapon: Building) -> bool:
 	}
 	var accuracy: float = (s.accuracy + from.totals.accuracy_share) * lerpf(Balance.RANGE_ACCURACY.x, Balance.RANGE_ACCURACY.y, t)
 	var up := (from.global_basis * weapon.dir).normalized()
+	if can_hit_ship(from):
+		# Lasers and guided missiles seldom miss a ship, shells often do.
+		var chance := (0.8 if beam else (0.75 if s.get("home", 0.0) > 0.0 else 0.45)) + 0.3 * float(from.totals.accuracy_share)
+		for i in int(s.shots):
+			var shot := _add_shot(from, from.guard.home, Vector3.UP, weapon.to_global(Vector3(0, 0.6, 0)), up, details,
+				Balance.RAID.shot_time * (1.0 + 0.07 * i))
+			shot.aim_at_ship(from.guard, randf() > chance * (1.0 - from.guard.flares))
+		shot_fired.emit(from, weapon)
+		return true
 	for i in int(s.shots):
 		var start := weapon.to_global(Vector3(randf_range(-0.06, 0.06), 0.6, randf_range(-0.06, 0.06)))
 		var landing := from.target.landing_spot(from.aim, accuracy)
@@ -235,6 +250,80 @@ func launch_nuke(from: Planet) -> bool:
 	return true
 
 
+# --- Raids ---
+
+func raid_from(p: Planet) -> Raid:
+	for r in raids:
+		if r.home == p and not r.over:
+			return r
+	return null
+
+
+## The enemy troopship that matters most to this planet, or null.
+func raid_on(p: Planet) -> Raid:
+	var best: Raid = null
+	for r in raids:
+		if r.foe == p and not r.over and (best == null or (r.phase != Raid.Phase.BACK and r.seconds_left() < best.seconds_left())):
+			best = r
+	return best
+
+
+func can_hit_ship(p: Planet) -> bool:
+	return is_instance_valid(p.guard) and p.guard.foe == p and p.guard.in_range()
+
+
+## Why this raid cannot leave, or "".
+func raid_problem(from: Planet, to: Planet, crew: int) -> String:
+	var pad := from.launch_pad()
+	if pad == null:
+		return "Build a Launch Pad first"
+	if raid_from(from) != null:
+		return "Your troopship is still out there"
+	if not pad.has_craft():
+		return "The troopship is not ready"
+	if to == null or to == from or not to.in_play():
+		return "There is nobody to raid"
+	if from.soldiers() < Balance.RAID.fewest:
+		return "Not enough soldiers"
+	if crew < Balance.RAID.fewest or crew > from.raid_seats():
+		return "Choose between %d and %d soldiers" % [Balance.RAID.fewest, from.raid_seats()]
+	return ""
+
+
+## Sends the troopship. Returns null when it cannot leave.
+func send_raid(from: Planet, to: Planet, job: Raid.Job, crew: int, landing: Vector3, goal: Building) -> Raid:
+	if over or goal == null or raid_problem(from, to, crew) != "" or to.landing_problem(landing, goal.dir) != "":
+		return null
+	var pad := from.launch_pad()
+	var r := Raid.new()
+	add_child(r)
+	r.setup(from, to, pad, job, crew, landing, goal, lerpf(Balance.RAID.flight.x, Balance.RAID.flight.y, closeness()))
+	pad.craft = -1.0
+	from.raids_sent += 1
+	from.set_away(crew)
+	_follow(r)
+	raid_news.emit(r, "left")
+	return r
+
+
+func _follow(r: Raid) -> void:
+	raids.append(r)
+	r.news.connect(func(what: String) -> void: raid_news.emit(r, what))
+
+
+func _tick_raids(delta: float) -> void:
+	for r: Raid in raids.duplicate():
+		r.tick(delta)
+		if over:
+			return
+		if r.over:
+			raids.erase(r)
+			for p in planets:
+				if p.guard == r:
+					p.guard = null
+			r.queue_free()
+
+
 ## The nuclear missile that lands on a planet first, or null.
 func nuke_on_its_way(to: Planet) -> Shot:
 	var first: Shot = null
@@ -255,7 +344,7 @@ func _add_shot(from: Planet, to: Planet, landing: Vector3, start: Vector3, up: V
 func incoming(p: Planet) -> int:
 	var n := 0
 	for s in shots:
-		if s.target == p:
+		if s.target == p and not s.at_ship:
 			n += 1
 	return n
 
@@ -272,7 +361,7 @@ func _auto_domes() -> void:
 
 func _move_shots(delta: float) -> void:
 	for s: Shot in shots.duplicate():
-		if not s.target.alive():
+		if not s.target.alive() and not s.at_ship:
 			shots.erase(s)
 			s.let_go()
 			s.queue_free()
@@ -286,6 +375,11 @@ func _move_shots(delta: float) -> void:
 
 
 func _land(s: Shot) -> void:
+	if s.at_ship:
+		if not s.missed and is_instance_valid(s.ship) and s.ship.flying():
+			raid_hit.emit(s.ship)
+			s.ship.take_hit(s.info.damage)
+		return
 	var result := s.target.take_hit(s.target_dir, s.info)
 	shot_landed.emit(s, result)
 	if result == "reflected" and not s.reflected and s.source.alive() and not over:
@@ -402,7 +496,9 @@ func to_save() -> Dictionary:
 	return {"version": 2, "elapsed": elapsed, "peace": peace, "length": length, "difficulty": difficulty,
 		"asteroid_wait": _asteroid_wait, "event_wait": _event_wait,
 		"event": event, "event_left": _event_left, "shower_left": _shower_left,
-		"shots": shots.map(func(s: Shot) -> Dictionary: return s.to_save()),
+		"shots": shots.filter(func(s: Shot) -> bool: return not s.at_ship).map(func(s: Shot) -> Dictionary: return s.to_save()),
+		"raids": raids.filter(func(r: Raid) -> bool: return not r.over).map(func(r: Raid) -> Dictionary: return r.to_save()),
+		"guards": planets.map(func(p: Planet) -> int: return raids.find(p.guard) if is_instance_valid(p.guard) else -1),
 		"planets": planets.map(func(p: Planet) -> Dictionary: return p.to_save())}
 
 
@@ -430,3 +526,12 @@ func from_save(d: Dictionary) -> void:
 		var shot := _add_shot(planets[int(s.source)], planets[int(s.target)], Shot.to_vector(s.landing),
 			Shot.to_vector(s.start), Shot.to_vector(s.up), s.info, 1.0)
 		shot.from_save(s)
+	for r: Dictionary in d.get("raids", []):
+		var raid := Raid.new()
+		add_child(raid)
+		raid.from_save(r, planets)
+		_follow(raid)
+	var watching: Array = d.get("guards", [])
+	for i in watching.size():
+		if int(watching[i]) >= 0 and int(watching[i]) < raids.size():
+			planets[i].guard = raids[int(watching[i])]

@@ -75,6 +75,14 @@ func _draw() -> void:
 					blade.append(Vector2(50, 50) + Vector2.from_angle(mid + 0.52 - 1.04 * j / 6.0) * 14)
 				draw_colored_polygon(blade, Color("15161a"))
 			draw_circle(Vector2(50, 50), 8, Color("15161a"))
+		"raid":
+			# The troopship on its legs.
+			_shape([50, 4, 66, 24, 70, 62, 30, 62, 34, 24], Color("eef1f3"))
+			_shape([50, 4, 66, 24, 34, 24], Color("ff5a4d"))
+			draw_circle(Vector2(50, 38), 8, Color("5cc8ff"))
+			_shape([30, 50, 14, 82, 24, 82, 34, 64], Color("9fb0bd"))
+			_shape([70, 50, 86, 82, 76, 82, 66, 64], Color("9fb0bd"))
+			_shape([38, 66, 62, 66, 50, 96], Color("ffa53a"))
 		"find":
 			draw_arc(Vector2(42, 42), 26, 0, TAU, 28, color, w + 1, true)
 			draw_line(Vector2(61, 61), Vector2(88, 88), color, w + 5, true)

@@ -27,6 +27,7 @@ static func base(kind: Balance.Kind, tiers: Array, reality: int) -> ArrayMesh:
 			Balance.Kind.WIND: _wind(k, c, m, n)
 			Balance.Kind.REACTOR: _reactor(k, c, m, n)
 			Balance.Kind.SHIP: WeaponModels.hull(k, c, m, n)
+			Balance.Kind.PAD: RaidModels.pad(k, c, m, n)
 			_: WeaponModels.mount(k, c, kind, m, n)
 		return k.mesh())
 

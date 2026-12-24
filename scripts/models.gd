@@ -12,7 +12,7 @@ static func cached(key: String, make: Callable) -> ArrayMesh:
 	return _cache[key]
 
 
-enum Role { CIVILIAN, SCIENTIST, SOLDIER, WORKER }
+enum Role { CIVILIAN, SCIENTIST, SOLDIER, WORKER, TROOPER }
 
 const HAIR := [Color("4a2e1e"), Color("7b4a26"), Color("d8a94a"), Color("2c2726"), Color("a8431f"), Color("a39f9a"), Color("5c3a24")]
 const EYES := [Color("5a3a20"), Color("3f7fb8"), Color("4f8a4a"), Color("3a2618"), Color("6a8a94")]
@@ -31,7 +31,10 @@ static func person(suit: Color, skin: Color, role: Role, look: int, fine := true
 			Role.SCIENTIST:
 				_scientist(k, skin, hair, look)
 			Role.SOLDIER:
-				_soldier(k, suit, skin, look)
+				_soldier(k, Color("8fb266").lerp(suit, 0.15), skin, look)
+			Role.TROOPER:
+				# In the colours of their planet, so you see at once who is who.
+				_soldier(k, suit.lerp(Color("59636b"), 0.25), skin, look)
 			Role.WORKER:
 				_worker(k, suit, skin, hair, look)
 			_:
@@ -71,7 +74,7 @@ static func _scientist(k: ModelKit, skin: Color, hair: Color, look: int) -> void
 
 
 static func _soldier(k: ModelKit, suit: Color, skin: Color, look: int) -> void:
-	var green := Color("8fb266").lerp(suit, 0.15)
+	var green := suit
 	var dark := green.darkened(0.28)
 	_figure(k, {"top": green, "sleeve": green, "legs": green.darkened(0.1), "shoes": Color("4d3a2a"), "boots": true, "skin": skin, "gloves": Color("6a6f52"), "eyes": look,
 		"left": Vector3(-0.021, 0.14, -0.046), "right": Vector3(0.022, 0.117, -0.042)})

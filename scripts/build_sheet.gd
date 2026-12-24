@@ -6,7 +6,8 @@ signal chosen(kind: int)
 signal closed
 
 const ORDER := [Balance.Kind.HOUSE, Balance.Kind.MINE, Balance.Kind.SOLAR, Balance.Kind.WIND, Balance.Kind.CANNON,
-	Balance.Kind.LASER, Balance.Kind.SHIP, Balance.Kind.SHIELD, Balance.Kind.WORKSHOP, Balance.Kind.BASE, Balance.Kind.LAB, Balance.Kind.REACTOR]
+	Balance.Kind.LASER, Balance.Kind.SHIP, Balance.Kind.SHIELD, Balance.Kind.WORKSHOP, Balance.Kind.BASE, Balance.Kind.LAB, Balance.Kind.REACTOR,
+	Balance.Kind.PAD]
 
 var _cards := {}
 var _info: Label
@@ -24,7 +25,7 @@ func _init() -> void:
 	x.custom_minimum_size = Vector2(62, 54)
 	_center(x, Icon.new("close", 28))
 	var grid := GridContainer.new()
-	grid.columns = 4
+	grid.columns = 5
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 8)
 	all.add_child(grid)
@@ -46,7 +47,7 @@ func _card(kind: int) -> Button:
 	var info: Dictionary = Balance.BUILDINGS[kind]
 	var b := Button.new()
 	Ui.style(b)
-	b.custom_minimum_size = Vector2(0, 158)
+	b.custom_minimum_size = Vector2(0, 150)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.pressed.connect(func() -> void:
 		Sound.play("click")
@@ -59,7 +60,7 @@ func _card(kind: int) -> Button:
 	picture.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(picture)
-	Ui.centered(Ui.label(box, info.name, 20))
+	Ui.centered(Ui.label(box, info.name, 19))
 	var price := Ui.row(box, 4)
 	price.alignment = BoxContainer.ALIGNMENT_CENTER
 	price.add_child(Icon.new("ore", 22))

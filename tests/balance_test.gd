@@ -7,6 +7,7 @@ const STEP := 0.25
 
 var failures := 0
 var trace := false
+var _raids := {}
 
 
 func _initialize() -> void:
@@ -39,6 +40,8 @@ func _series(style: String, length: int, level: int, matches: int, first := 1) -
 		lost.append(r.ruins)
 	print("%-8s %-6s %-4s wins %d/%d, minutes %s, reached the collision %d, buildings lost %s" % [Balance.LENGTHS[length].name,
 		Balance.DIFFICULTIES[level].name, style, wins, matches, minutes, crashes, lost])
+	print("   raids: ", _raids)
+	_raids.clear()
 	if style == "idle":
 		_check(wins == 0, "doing nothing should always lose")
 
@@ -55,7 +58,11 @@ func _match(number: int, style: String, length: int, level: int) -> Dictionary:
 	var me := war.player()
 	me.building_ruined.connect(func(_b: Building) -> void: ruins[0] += 1)
 	_check(me.terrain.slots.size() >= PlanetTerrain.SLOT_COUNT, "planet %d has too few spots" % number)
-	var stand_in := Bot.new(me, 1.2, 0.0)
+	var level_info: Dictionary = Balance.DIFFICULTIES[level]
+	var stand_in := Bot.new(me, 1.2, 0.0, 0, level_info.raids, 0.5)
+	war.raid_news.connect(func(r: Raid, what: String) -> void:
+		var key := ("our " if r.home == me else ("on us " if r.foe == me else "others ")) + what
+		_raids[key] = _raids.get(key, 0) + 1)
 	me.auto_fire = false
 	var minute := 0
 	while result.is_empty() and war.elapsed < war.peace_time() + war.total_time() + 10.0:

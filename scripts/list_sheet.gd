@@ -121,6 +121,10 @@ static func describe(planet: Planet, b: Building) -> Array:
 		return ["MISSILE READY", Ui.RED, true]
 	if b.warhead >= 0.0:
 		return ["MISSILE %d%%" % int(b.warhead * 100.0), Ui.GOLD, false]
+	if b.has_craft():
+		return ["SHIP READY", Ui.GREEN, true]
+	if b.craft >= 0.0:
+		return ["SHIP %d%%" % int(b.craft * 100.0), Ui.GOLD, false]
 	if b.kind == Balance.Kind.LAB and planet.project == "" and planet.tech.values().min() < Upgrades.TIERS:
 		return ["IDLE", Ui.GOLD, true]
 	if b.kind == Balance.Kind.LAB and planet.project != "":

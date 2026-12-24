@@ -21,6 +21,8 @@ var wanted := false
 
 ## How far the nuclear missile in the silo is: -1 for none, 1 when it is ready.
 var warhead := -1.0
+## The same for the troopship on a Launch Pad.
+var craft := -1.0
 
 var reload := 0.0
 var field := 0.0  # strength left in a raised dome
@@ -83,6 +85,10 @@ func has_missile() -> bool:
 	return warhead >= 1.0 and is_active()
 
 
+func has_craft() -> bool:
+	return craft >= 1.0 and is_active()
+
+
 func dome_up() -> bool:
 	return field > 0.0 and field_time > 0.0
 
@@ -98,6 +104,10 @@ static func dome_size(from: Dictionary) -> float:
 
 func max_hp() -> float:
 	return float(Balance.BUILDINGS[kind].hp) * float(stats.hp) * toughness * (1.0 + 0.35 * best_tier())
+
+
+func size_now() -> float:
+	return _size()
 
 
 ## Upgraded buildings are bigger.
@@ -149,6 +159,7 @@ func damage(amount: float) -> bool:
 		ruined = true
 		wanted = false
 		warhead = -1.0
+		craft = -1.0
 		field = 0.0
 		_refresh_look()
 		return true
@@ -195,6 +206,8 @@ func tick(delta: float) -> void:
 	field_time = maxf(0.0, field_time - delta)
 	if warhead >= 0.0 and warhead < 1.0 and is_active():
 		warhead = minf(1.0, warhead + delta / float(Balance.NUKE.time))
+	if craft >= 0.0 and craft < 1.0 and is_active():
+		craft = minf(1.0, craft + delta * float(stats.build) / float(Balance.RAID.time))
 
 
 # --- Sailing ---
@@ -252,6 +265,8 @@ func _process(delta: float) -> void:
 		_show_dome(delta)
 	if kind == Balance.Kind.BASE:
 		_show_missile()
+	if kind == Balance.Kind.PAD:
+		_show_craft()
 	if _rotor and _rotor.visible and is_active():
 		if kind == Balance.Kind.WIND:
 			_rotor.rotate_z(delta * 2.4)
@@ -353,6 +368,23 @@ func _show_missile() -> void:
 	_missile.position = WeaponModels.SILO_SPOT
 
 
+## The troopship grows from its engines up to its nose.
+func _show_craft() -> void:
+	var look := "%s" % [tiers]
+	if craft >= 0.0 and _missile == null:
+		_missile = MeshInstance3D.new()
+		_body.add_child(_missile)
+	if _missile == null:
+		return
+	_missile.visible = craft >= 0.0 and not ruined
+	if _missile.visible:
+		if _missile.get_meta("look", "") != look:
+			_missile.set_meta("look", look)
+			_missile.mesh = RaidModels.ship(tiers, _reality)
+		_missile.position = RaidModels.SPOT
+		_missile.scale = Vector3.ONE * lerpf(0.55, 1.0, craft) * Vector3(1, lerpf(0.4, 1.0, craft), 1)
+
+
 func _show_dome(delta: float) -> void:
 	var up := dome_up()
 	if _dome == null:
@@ -392,7 +424,7 @@ func _show_dome(delta: float) -> void:
 
 func to_save() -> Dictionary:
 	return {"at": [dir.x, dir.y, dir.z], "heading": [heading.x, heading.y, heading.z], "kind": kind, "slot": slot, "tiers": tiers, "progress": progress, "health": health, "ruined": ruined,
-		"wanted": wanted, "reload": reload, "field": field, "field_time": field_time, "cooldown": cooldown, "warhead": warhead}
+		"wanted": wanted, "reload": reload, "field": field, "field_time": field_time, "cooldown": cooldown, "warhead": warhead, "craft": craft}
 
 
 func from_save(d: Dictionary) -> void:
@@ -408,6 +440,7 @@ func from_save(d: Dictionary) -> void:
 	field_time = d.field_time
 	cooldown = d.cooldown
 	warhead = d.get("warhead", -1.0)
+	craft = d.get("craft", -1.0)
 	_refresh_stats()
 	if not ruined:
 		_show_progress()

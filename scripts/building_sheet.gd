@@ -10,6 +10,8 @@ signal research_pressed(field: String)
 signal nuclear_pressed
 signal missile_pressed
 signal launch_pressed
+signal troopship_pressed
+signal raid_pressed
 signal closed
 
 var building: Building
@@ -25,6 +27,7 @@ var _paths: Array[Dictionary] = []
 var _lab: Control
 var _fields := {}
 var _nuke: Control
+var _nuke_icon := Icon.new("nuke", 50)
 var _nuke_title: Label
 var _nuke_text: Label
 var _nuke_bar: ProgressBar
@@ -67,7 +70,7 @@ func _init() -> void:
 
 	_nuke = Ui.panel(all, Color("2b2408"), Color("ffd21f"), 8)
 	var atom := Ui.row(_nuke, 10)
-	atom.add_child(Icon.new("nuke", 50))
+	atom.add_child(_nuke_icon)
 	var words := Ui.column(atom, 1)
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	words.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -140,9 +143,16 @@ func refresh(planet: Planet) -> void:
 	_lab.visible = b.kind == Balance.Kind.LAB and b.is_active()
 	if _lab.visible:
 		_refresh_lab(planet)
-	_nuke.visible = b.is_active() and b.kind in [Balance.Kind.LAB, Balance.Kind.BASE]
+	_nuke.visible = b.is_active() and b.kind in [Balance.Kind.LAB, Balance.Kind.BASE, Balance.Kind.PAD]
 	if _nuke.visible:
-		_refresh_nuke(planet, b)
+		var icon := "raid" if b.kind == Balance.Kind.PAD else "nuke"
+		if _nuke_icon.kind != icon:
+			_nuke_icon.kind = icon
+			_nuke_icon.queue_redraw()
+		if b.kind == Balance.Kind.PAD:
+			_refresh_troopship(planet, b)
+		else:
+			_refresh_nuke(planet, b)
 	for path in 3:
 		_refresh_path(planet, b, path)
 
@@ -183,6 +193,30 @@ func _refresh_nuke(planet: Planet, b: Building) -> void:
 			_nuke_text.text = "Very slow, enormous damage and a huge crater"
 	_nuke_bar.visible = share >= 0.0
 	_nuke_bar.value = maxf(share, 0.0)
+
+
+func _refresh_troopship(planet: Planet, b: Building) -> void:
+	var problem := planet.troopship_problem(b)
+	_nuke_title.text = "TROOPSHIP"
+	_nuke_button.show()
+	_nuke_button.disabled = false
+	_nuke_bar.visible = b.craft >= 0.0 and not b.has_craft()
+	_nuke_bar.value = maxf(b.craft, 0.0)
+	if b.has_craft():
+		_nuke_text.text = "Ready to leave"
+		_nuke_button.text = "PLAN A RAID"
+		_nuke_act = raid_pressed.emit
+	elif b.craft >= 0.0:
+		_nuke_text.text = "Being built, %s left" % Ui.clock((1.0 - b.craft) * Balance.RAID.time / b.stats.build)
+		_nuke_button.hide()
+	elif planet.away > 0:
+		_nuke_text.text = "Out on a raid with %d soldiers" % planet.away
+		_nuke_button.hide()
+	else:
+		_nuke_text.text = problem if problem != "" else "Flies your soldiers to another planet and back"
+		_nuke_button.text = "BUILD  %s ore\n%d energy" % [Ui.number(planet.troopship_price()), Balance.RAID.energy]
+		_nuke_button.disabled = problem != ""
+		_nuke_act = troopship_pressed.emit
 
 
 func _refresh_health(planet: Planet, b: Building) -> void:
@@ -233,6 +267,7 @@ func _describe(planet: Planet, b: Building) -> String:
 			var covered := planet.buildings.filter(func(o: Building) -> bool: return o.dir.angle_to(b.dir) < b.dome_angle()).size()
 			return "Absorbs %s for %d s. Radius %d m, covers %d buildings" % [Ui.number(s.strength), s.time, roundi(b.dome_angle() * 100.0), covered]
 		Balance.Kind.WORKSHOP: return "%d handyman, repairs %d per second" % [s.men, s.fix]
+		Balance.Kind.PAD: return "Room for %d soldiers on the troopship" % s.seats
 	if not b.manned:
 		return "No soldiers to operate it"
 	return "%s damage every %.1f s for %s energy" % [

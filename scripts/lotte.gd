@@ -204,6 +204,13 @@ func _advise(p: Planet, war: War) -> void:
 		return
 	if p.nuclear and once("nuke_base", "I know how to build it! Tap a Military Base with Weapons Factory tier 3. It has a silo for the missile."):
 		return
+	if p.launch_pad() == null:
+		if war.closeness() > 0.05 and p.build_problem(Balance.Kind.PAD) == "" and once("pad",
+				"We can go to them! Build a Launch Pad and its troopship takes our soldiers to another planet, to sabotage a building or steal ore."):
+			return
+	elif p.launch_pad().has_craft() and once("ship_ready",
+			"The troopship is ready. Tap the Launch Pad to plan a raid. A target far from a Military Base is the easiest."):
+		return
 	if war.closeness() > 0.12 and p.tech.weapons >= 3 and p.count(Balance.Kind.LAB) > 0 and once("nuke_plan",
 			"There is one weapon stronger than all others. Bring my Lab to Ballistics tier 3 and I can start the nuclear program."):
 		return

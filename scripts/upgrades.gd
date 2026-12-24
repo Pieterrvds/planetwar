@@ -16,7 +16,7 @@ const PRICE := {
 	Balance.Kind.HOUSE: 0.85, Balance.Kind.LAB: 1.0, Balance.Kind.BASE: 0.9, Balance.Kind.MINE: 0.85,
 	Balance.Kind.SOLAR: 0.7, Balance.Kind.CANNON: 1.0, Balance.Kind.LASER: 1.15, Balance.Kind.SHIELD: 1.0,
 	Balance.Kind.WORKSHOP: 0.6, Balance.Kind.WIND: 0.6, Balance.Kind.REACTOR: 1.8,
-	Balance.Kind.SHIP: 1.1,
+	Balance.Kind.SHIP: 1.1, Balance.Kind.PAD: 0.9,
 }
 
 const BASE := {
@@ -33,6 +33,7 @@ const BASE := {
 		"auto": 0.0, "range": 1.0},
 	Balance.Kind.SHIP: {"damage": 13.0, "reload": 9.0, "energy": 4.5, "shots": 1.0, "accuracy": 0.4, "crater": 1.0,
 		"pierce": 0.0, "raze": 1.5, "drain": 0.0, "flight": 0.9, "speed": 1.0, "mend": 1.2, "dodge": 0.0},
+	Balance.Kind.PAD: {"seats": 8.0, "punch": 1.2, "vest": 1.5, "hull": 1.0, "flares": 0.0, "flight": 1.0, "carry": 1.0, "build": 1.0},
 	Balance.Kind.WIND: {"energy": 0.8},
 	Balance.Kind.REACTOR: {"energy": 5.0},
 	Balance.Kind.WORKSHOP: {"fix": 5.0, "rest": 14.0, "men": 1.0, "walk": 1.0},
@@ -239,6 +240,26 @@ const PATHS := {
 			["Stealth Plating", "Hits miss it 30% of the time", {"dodge": 0.3, "x_damage": 1.3}],
 			["Submarine", "Hits miss it 60% of the time", {"dodge": 0.3, "x_damage": 1.7}],
 			["Ghost Ship", "Hits miss it 80%, triple damage", {"dodge": 0.2, "x_damage": 3.0, "x_mend": 3.0}]],
+	],
+	Balance.Kind.PAD: [
+		["Assault Troops",
+			["Extra Seats", "Room for 2 more soldiers", {"seats": 2.0}],
+			["Body Armour", "Raiders are 30% tougher", {"x_vest": 1.3}],
+			["Commandos", "2 more seats, 40% stronger", {"seats": 2.0, "x_punch": 1.4}],
+			["Power Suits", "Raiders 60% tougher and stronger", {"x_vest": 1.6, "x_punch": 1.6}],
+			["Iron Legion", "4 more seats, twice as tough", {"seats": 4.0, "x_vest": 2.0, "x_punch": 1.5}]],
+		["Ship Hull",
+			["Steel Plates", "The ship is 30% tougher", {"x_hull": 1.3}],
+			["Bulkheads", "The ship is 30% tougher", {"x_hull": 1.3}],
+			["Decoy Flares", "One in four shots misses it", {"flares": 0.25, "x_hull": 1.2}],
+			["Dreadnought", "The ship is 80% tougher", {"x_hull": 1.8}],
+			["Phantom Ship", "Half of all shots miss, twice as tough", {"flares": 0.25, "x_hull": 2.0}]],
+		["Logistics",
+			["Big Bags", "Steals 35% more ore", {"x_carry": 1.35}],
+			["Better Engines", "Flies 20% faster", {"x_flight": 0.8}],
+			["Assembly Hall", "Ships are ready twice as fast", {"x_build": 2.0}],
+			["Cargo Hold", "Steals 80% more ore", {"x_carry": 1.8}],
+			["Warp Drive", "Flies twice as fast, steals double", {"x_flight": 0.5, "x_carry": 2.0}]],
 	],
 	Balance.Kind.SHIELD: [
 		["Strength",

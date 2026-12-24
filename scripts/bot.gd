@@ -7,6 +7,7 @@ const MIX := {
 	Balance.Kind.HOUSE: 6.0, Balance.Kind.MINE: 5.0, Balance.Kind.SOLAR: 4.5, Balance.Kind.CANNON: 6.0,
 	Balance.Kind.LASER: 4.0, Balance.Kind.BASE: 2.6, Balance.Kind.LAB: 2.2, Balance.Kind.SHIELD: 3.0,
 	Balance.Kind.WORKSHOP: 1.4, Balance.Kind.WIND: 2.5, Balance.Kind.REACTOR: 1.3, Balance.Kind.SHIP: 1.8,
+	Balance.Kind.PAD: 5.0,
 }
 
 var planet: Planet
@@ -15,6 +16,12 @@ var focus := 0.5
 ## Nuclear missiles it may still fire is this minus what it fired.
 var nukes := 0
 
+## Troopships it may send, and how often it shoots at one that comes closer.
+var raids := 0
+var watch := 0.5
+
+var _raid_wait := 15.0
+var _seen: Raid
 var _build_wait := 6.0
 var _target_wait := 0.0
 var _fire_wait := 0.0
@@ -23,11 +30,13 @@ var _nuke_wait := 20.0
 var _saving: Dictionary = {}
 
 
-func _init(own: Planet, new_pause := 1.0, new_focus := 0.5, new_nukes := 0) -> void:
+func _init(own: Planet, new_pause := 1.0, new_focus := 0.5, new_nukes := 0, new_raids := 0, new_watch := 0.5) -> void:
 	planet = own
 	pause = new_pause
 	focus = new_focus
 	nukes = new_nukes
+	raids = new_raids
+	watch = new_watch
 
 
 func tick(delta: float, war: War) -> void:
@@ -49,7 +58,9 @@ func tick(delta: float, war: War) -> void:
 		_target_wait = randf_range(40.0, 90.0)
 		_pick_target(war)
 	_fire_wait -= delta
-	if _fire_wait <= 0.0:
+	# Hold fire for a moment when only energy is missing for the troopship.
+	var holding: bool = _saving.has("pad") and planet.ore >= planet.troopship_price() and planet.energy < Balance.RAID.energy
+	if _fire_wait <= 0.0 and not holding:
 		_fire_wait = randf_range(0.2, 1.4) * pause
 		for w in planet.loaded_weapons():
 			if war.launch(planet, w):
@@ -58,12 +69,40 @@ func tick(delta: float, war: War) -> void:
 		_nuke_wait -= delta
 		if _nuke_wait <= 0.0 and war.launch_nuke(planet):
 			_nuke_wait = randf_range(20.0, 60.0) * pause
+	_think_about_raids(delta, war)
 	_dome_wait -= delta
 	if _dome_wait <= 0.0:
 		_dome_wait = randf_range(1.0, 3.0) * pause
 		var nuke := war.nuke_on_its_way(planet)
 		if war.incoming(planet) >= 3 if nuke == null else nuke.seconds_left() < 6.0:
 			planet.raise_domes()
+
+
+func _think_about_raids(delta: float, war: War) -> void:
+	var coming := war.raid_on(planet)
+	if coming != (_seen if is_instance_valid(_seen) else null):
+		_seen = coming
+		planet.guard = coming if coming != null and randf() < watch else null
+	var pad := planet.launch_pad()
+	if pad == null or not pad.has_craft() or raids <= planet.raids_sent:
+		return
+	_raid_wait -= delta
+	if _raid_wait > 0.0:
+		return
+	_raid_wait = randf_range(6.0, 25.0) * pause
+	var foe := planet.target
+	var crew := mini(planet.raid_seats(), maxi(4, int(planet.soldiers() * 0.85)))
+	if foe == null or not foe.in_play() or crew < 4:
+		return
+	var steal := randf() < 0.35
+	var goals := foe.buildings.filter(func(b: Building) -> bool: return b.is_active() and not b.is_ship())
+	if goals.is_empty():
+		return
+	goals.sort_custom(func(a: Building, b: Building) -> bool: return foe.value_of(a) > foe.value_of(b))
+	var goal: Building = goals.pick_random() if steal else goals[randi() % mini(4, goals.size())]
+	var landing := foe.landing_near((goal.dir + Planet.random_dir() * 0.25).normalized(), goal.dir)
+	if landing != Vector3.ZERO:
+		war.send_raid(planet, foe, Raid.Job.STEAL if steal else Raid.Job.SABOTAGE, crew, landing, goal)
 
 
 func _pick_target(war: War) -> void:
@@ -94,6 +133,11 @@ func _spend() -> bool:
 		done = b != null and (planet.start_nuclear(b) if b.kind == Balance.Kind.LAB else planet.order_missile(b))
 		if not done and (b == null or not _nuke_problem(b).begins_with("Not enough")):
 			_saving = {}
+	elif _saving.has("pad"):
+		var pad: Building = _saving.pad if is_instance_valid(_saving.pad) else null
+		done = pad != null and planet.order_troopship(pad)
+		if not done and (pad == null or not planet.troopship_problem(pad).begins_with("Not enough")):
+			_saving = {}
 	elif _saving.has("kind"):
 		var kind: Balance.Kind = _saving.kind
 		var free := planet.free_slots(kind)
@@ -123,6 +167,10 @@ func _next_wish() -> Dictionary:
 		for b in planet.buildings:
 			if b.kind in [Balance.Kind.LAB, Balance.Kind.BASE] and _nuke_problem(b) in ["", "Not enough ore", "Not enough energy"]:
 				return {"nuke": b}
+	if planet.raids_sent < raids and randf() < 0.3:
+		var pad := planet.launch_pad()
+		if pad != null and planet.troopship_problem(pad) in ["", "Not enough ore", "Not enough energy"]:
+			return {"pad": pad}
 	var kind := next_kind()
 	var can_build := kind == Balance.Kind.SHIP or not planet.free_slots(kind).is_empty()
 	var wishes: Array[Dictionary] = []
@@ -159,7 +207,9 @@ func next_kind() -> Balance.Kind:
 	var lowest := INF
 	for kind: Balance.Kind in [Balance.Kind.MINE, Balance.Kind.SOLAR, Balance.Kind.CANNON, Balance.Kind.HOUSE,
 			Balance.Kind.LAB, Balance.Kind.LASER, Balance.Kind.SHIELD, Balance.Kind.BASE, Balance.Kind.WORKSHOP,
-			Balance.Kind.WIND, Balance.Kind.REACTOR, Balance.Kind.SHIP]:
+			Balance.Kind.WIND, Balance.Kind.REACTOR, Balance.Kind.SHIP, Balance.Kind.PAD]:
+		if kind == Balance.Kind.PAD and (raids <= planet.raids_sent or not planet.build_problem(kind) in ["", "Not enough ore yet"]):
+			continue
 		if kind == Balance.Kind.SHIP and (planet.terrain.harbours().is_empty()
 				or planet.count(kind, false) >= planet.fleet_limit()):
 			continue
@@ -169,6 +219,6 @@ func next_kind() -> Balance.Kind:
 		if share < lowest:
 			lowest = share
 			best = kind
-	if Balance.is_weapon(best) and planet.soldiers_used() + Balance.CREW > planet.soldiers():
+	if Balance.is_weapon(best) and planet.soldiers_used() + Balance.CREW > planet.army():
 		return Balance.Kind.BASE
 	return best

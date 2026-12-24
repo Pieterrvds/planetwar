@@ -5,12 +5,12 @@ extends Node
 ## At most this many effects sound together. The rest would only be noise.
 const MOST := 8
 ## What always has to be heard: everything else steps back for it.
-const ALARMS := ["nuke_launch", "nuke_hit", "siren", "breach", "win", "lose", "alarm", "shatter", "dome_down"]
+const ALARMS := ["nuke_launch", "nuke_hit", "siren", "breach", "win", "lose", "alarm", "shatter", "dome_down", "troopship"]
 ## Small talk and distant noise: only when it is quiet.
 const WHISPERS := ["hammer", "mumble_1", "mumble_2", "mumble_3", "mumble_4", "rifle", "ready"]
 ## The noise of battle: gets softer when a lot happens at once. With the pause between two of the same, in milliseconds.
 const BATTLE := {"cannon": 260, "laser": 260, "laser_heavy": 400, "laser_rift": 400, "rocket": 320, "rocket_fast": 320, "rocket_guided": 320,
-	"rocket_heavy": 600, "explosion": 220, "splash": 350, "shield_hit": 250, "incoming": 1100, "electric": 400, "aah_1": 900, "aah_2": 900, "aah_3": 900}
+	"rocket_heavy": 600, "gunfire": 130, "explosion": 220, "splash": 350, "shield_hit": 250, "incoming": 1100, "electric": 400, "aah_1": 900, "aah_2": 900, "aah_3": 900}
 
 static var me: Sound
 

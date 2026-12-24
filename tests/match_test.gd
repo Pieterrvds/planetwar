@@ -10,7 +10,7 @@ func _initialize() -> void:
 	await process_frame
 	# Names after "--" run only those tests, so they can run side by side.
 	var only := OS.get_cmdline_user_args()
-	for test: Callable in [_craters, _handyman, _breach, _reactor, _upgrades, _ships, _fleet_saving, _old_save, _domes, _room, _nuclear, _enemies, _saving, _idle_player, _screens]:
+	for test: Callable in [_craters, _handyman, _breach, _reactor, _upgrades, _ships, _fleet_saving, _old_save, _domes, _room, _nuclear, _raid, _enemies, _saving, _idle_player, _screens, _raid_screen]:
 		if not only.is_empty() and not test.get_method() in only:
 			continue
 		print("- ", test.get_method())
@@ -364,6 +364,131 @@ func _nuclear() -> void:
 	war.free()
 
 
+## A war with a troopship ready, an enemy that only watches and a place to land.
+func _raid_ready(tiers: Array, number := 7) -> War:
+	var war := _rich_war(number)
+	var me := war.player()
+	_put(me, Balance.Kind.BASE, [3, 0, 0])
+	var pad := _put(me, Balance.Kind.PAD, tiers)
+	_check(me.order_troopship(pad), "the troopship is ordered")
+	_run(war, 160.0)
+	_check(pad.has_craft(), "the troopship gets ready")
+	war.bots.clear()
+	war.shots.clear()
+	return war
+
+
+func _go(war: War, job: Raid.Job, crew: int) -> Raid:
+	var foe := war.planets[1]
+	var goal: Building = foe.nearest_building(Vector3.UP)
+	return war.send_raid(war.player(), foe, job, crew, foe.landing_near(goal.dir, goal.dir), goal)
+
+
+func _until(war: War, done: Callable, seconds := 300.0) -> void:
+	for i in int(seconds * 10.0):
+		if done.call():
+			return
+		war.step(0.1)
+	_check(false, "this takes too long")
+
+
+func _raid() -> void:
+	# What you need first.
+	var war := _rich_war()
+	var me := war.player()
+	me.tech.weapons = 2
+	_check(me.build_problem(Balance.Kind.PAD).contains("Weapons"), "a Launch Pad needs research")
+	me.tech.weapons = 5
+	_check(me.build_problem(Balance.Kind.PAD).contains("Military Base"), "and a Military Base")
+	_check(war.raid_problem(me, war.planets[1], 4) != "", "no pad, no raid")
+	war.free()
+
+	# Sabotage without resistance: the building breaks and everybody who lives comes home.
+	war = _raid_ready([0, 0, 0])
+	me = war.player()
+	var foe := war.planets[1]
+	_check(me.build_problem(Balance.Kind.PAD) != "", "one pad is enough")
+	var before := me.soldiers()
+	_check(_go(war, Raid.Job.SABOTAGE, 1) == null, "one soldier is too few")
+	_check(_go(war, Raid.Job.SABOTAGE, 9) == null, "there are only eight seats")
+	var r := _go(war, Raid.Job.SABOTAGE, 8)
+	_check(r != null and me.soldiers() == before - 8, "the soldiers on board are away")
+	_check(not me.order_troopship(me.launch_pad()), "one ship at a time")
+	_check(not r.in_range(), "it cannot be hit right after it left")
+	var copy: Dictionary = JSON.parse_string(JSON.stringify(war.to_save()))
+	_check(copy.raids.size() == 1, "a flying troopship is saved")
+	foe.buildings.map(func(b: Building) -> void: if b.kind == Balance.Kind.BASE: b.ruined = true)
+	foe.recount()
+	_until(war, func() -> bool: return r.phase == Raid.Phase.GROUND)
+	_check(r.crew == 8 and r.on_ground() == 8, "an unharmed ship brings everybody")
+	war.step(0.1)
+	copy = JSON.parse_string(JSON.stringify(war.to_save()))
+	var again := War.new()
+	root.add_child(again)
+	again.from_save(copy)
+	_check(again.raids.size() == 1 and again.raids[0].on_ground() == r.on_ground() and again.raids[0].defenders() == r.defenders(), "the fight on the ground is saved")
+	_check(again.player().soldiers() == me.soldiers(), "and so are the soldiers who are away")
+	_check(foe.buildings.find(r.goal) == again.planets[1].buildings.find(again.raids[0].goal), "with the same target")
+	var ended := [""]
+	again.raid_news.connect(func(_r: Raid, what: String) -> void: ended[0] = what)
+	_until(again, func() -> bool: return again.raids.is_empty())
+	_check(ended[0] in ["home", "lost"], "a loaded raid goes on, it ended %s" % ended[0])
+	again.free()
+	var goal := r.goal
+	_until(war, func() -> bool: return r.phase == Raid.Phase.BACK)
+	_check(goal.ruined, "the target is broken")
+	var left := r.crew
+	_check(left > 0, "somebody survives")
+	_until(war, func() -> bool: return war.raids.is_empty())
+	_check(me.away == 0 and me.launch_pad().craft >= Balance.RAID.refuel, "the ship is back and gets ready sooner")
+	war.free()
+
+	# Stealing: the ore only counts when the ship is home.
+	war = _raid_ready([3, 0, 0], 8)
+	me = war.player()
+	foe = war.planets[1]
+	foe.ore = 5000.0
+	r = _go(war, Raid.Job.STEAL, 12)
+	_until(war, func() -> bool: return r.phase == Raid.Phase.BACK)
+	var loot := r.loot()
+	_check(loot > 50 and foe.ore < 5000.0, "they carry %d ore" % loot)
+	me.ore = 0.0
+	var rate := me.ore_rate()
+	var seconds := 0.0
+	while not war.raids.is_empty():
+		_check(me.ore < loot or loot < rate * seconds + 20.0, "nothing before it lands")
+		war.step(0.1)
+		seconds += 0.1
+	_check(me.ore >= loot, "the ore is delivered")
+	war.free()
+
+	# A planet full of weapons that aims at the ship shoots it down, and lost soldiers come back slowly.
+	war = _raid_ready([0, 0, 0])
+	me = war.player()
+	foe = war.planets[1]
+	foe.tech.weapons = 5
+	foe.ore = 1e6
+	foe.energy = 1e6
+	for i in 3:
+		_put(foe, Balance.Kind.BASE, [3, 0, 0])
+	for i in 8:
+		_put(foe, Balance.Kind.LASER, [0, 3, 0])
+	before = me.soldiers()
+	r = _go(war, Raid.Job.SABOTAGE, 8)
+	foe.guard = r
+	foe.auto_fire = true
+	var news := []
+	war.raid_news.connect(func(_r: Raid, what: String) -> void: news.append(what))
+	_until(war, func() -> bool:
+		war._auto_fire(foe)
+		return war.raids.is_empty())
+	_check("shot_down" in news and not "landed" in news, "it is shot down: %s" % [news])
+	_check(me.soldiers() == before - 8, "the soldiers are gone")
+	_run(war, 8 * Balance.RAID.recruit + 5.0)
+	_check(me.soldiers() == before, "and are replaced after a while")
+	war.free()
+
+
 func _enemies() -> void:
 	var seen := {}
 	for i in 40:
@@ -507,3 +632,83 @@ func _screens() -> void:
 func _frames(count: int) -> void:
 	for i in count:
 		await process_frame
+
+
+## A whole raid with taps: build the ship, choose, launch, watch, and defend against one.
+func _raid_screen() -> void:
+	SaveGame.path = "user://test%s.json" % OS.get_process_id()
+	SaveGame.clear()
+	var main: GDScript = load("res://scripts/main.gd")
+	main.fixed_seed = 7
+	main.task = {"length": 0, "difficulty": 1}
+	change_scene_to_file("res://scenes/main.tscn")
+	await _frames(4)
+	var game := current_scene
+	var war: War = game.war
+	var me := war.player()
+	war.breach.disconnect(game._on_breach)
+	war.arrive(war.planets[1])
+	war.elapsed = war.peace_time() + 60.0
+	war.bots.clear()
+	me.auto_fire = false
+	for p: Planet in [me, war.planets[1]]:
+		p.ore = 1e6
+		p.energy = 1e5
+		p.tech = {"weapons": 5, "energy": 5, "construction": 5}
+		_put(p, Balance.Kind.BASE, [3, 0, 0])
+		_put(p, Balance.Kind.PAD, [0, 0, 0])
+	game.plan_raid()
+	_check(not game.hud.raid_sheet.visible, "without a ship there is nothing to plan")
+	var sheet: BuildingSheet = game.hud.building_sheet
+	game.select(me.launch_pad())
+	await _frames(2)
+	sheet._nuke_button.pressed.emit()
+	_check(me.launch_pad().craft >= 0.0, "the button orders the troopship")
+	_run(war, 90.0)
+	await _frames(2)
+	sheet._nuke_button.pressed.emit()
+	await _frames(3)
+	var plan: RaidSheet = game.hud.raid_sheet
+	_check(plan.visible and game.camera.focus == war.planets[1], "the plan opens above the enemy planet")
+	_check(plan.goal != null, "with a first target")
+	for i in 60:
+		await process_frame
+	var seen: Array = plan.foe.buildings.filter(func(b: Building) -> bool:
+		return b.is_active() and not b.is_ship() and game.hud.overlay.faces_us(plan.foe, b.global_position, 0.4))
+	_check(not seen.is_empty(), "there is a building in sight")
+	if not seen.is_empty():
+		var wish: Building = seen.back()
+		game._tap(game.camera.unproject_position(wish.global_position + (plan.foe.global_basis * wish.dir).normalized() * 0.12))
+		_check(plan.goal == wish, "tapping a building makes it the target")
+	_check(plan.foe.landing_problem(plan.landing, plan.goal.dir) == "", "the ship can land there")
+	plan._slider.value = 5
+	await _frames(2)
+	plan._go.pressed.emit()
+	var raid := war.raid_from(me)
+	_check(raid != null and raid.crew == 5, "the raid leaves with five soldiers")
+	if raid == null:
+		return
+	await _frames(3)
+	_check(game.hud._ours.visible and not plan.visible, "you see how long it takes")
+	_until(war, func() -> bool: return raid.phase == Raid.Phase.GROUND)
+	await _frames(3)
+	_check(game.camera.focus == war.planets[1], "you watch your own landing")
+	_until(war, func() -> bool: return war.raids.is_empty())
+	await _frames(3)
+	# Now the other way around.
+	var foe := war.planets[1]
+	_check(foe.order_troopship(foe.launch_pad()), "the enemy orders one too")
+	_run(war, 90.0)
+	var goal := me.nearest_building(Vector3.UP)
+	var attack := war.send_raid(foe, me, Raid.Job.STEAL, 4, me.landing_near(goal.dir, goal.dir), goal)
+	await _frames(3)
+	_check(attack != null and game.hud._alarm.visible, "you are warned")
+	game.hud._alarm.pressed.emit()
+	_check(me.guard == attack, "one tap aims all weapons at it")
+	await _frames(2)
+	game.hud._alarm.pressed.emit()
+	_check(me.guard == null, "another tap stops that")
+	_until(war, func() -> bool: return war.raids.is_empty())
+	await _frames(3)
+	_check(not game.hud._alarm.visible, "the warning goes away")
+	SaveGame.clear()

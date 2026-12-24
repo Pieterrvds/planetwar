@@ -1,4 +1,9 @@
-# Het troepenschip (versie 3, grove lijn)
+# Het troepenschip (versie 3)
+
+> **Gebouwd in versie 3.** Dit plan blijft staan als achtergrond. Wat anders werd dan gepland:
+> de oversteek duurt 45 tot 70 seconden, een schip vertrekt met minstens 2 soldaten (dat is meteen je lokvogel),
+> een schip dat terugkeert kan sneller en gratis opnieuw vertrekken, en een planeet zet na elke raid meer wachters in.
+> De juiste getallen staan in `RAID` in `scripts/balance.gd`.
 
 Een groot, duur en traag schip vol soldaten. Landt het, dan is dat een ramp voor de
 vijand. Daarom is het onderweg het belangrijkste doelwit van het hele spel.
