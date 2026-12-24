@@ -31,6 +31,8 @@ var elapsed := 0.0
 var length := 1
 var difficulty := 1
 var over := false
+## Seconds to build before the first planet breaks through.
+var peace := 0.0
 var event := ""
 
 var _asteroid_wait := 15.0
@@ -43,6 +45,7 @@ var _phase := 0
 func start(new_length: int, new_difficulty: int, seed_base: int, enemies: Array[int] = []) -> void:
 	length = new_length
 	difficulty = new_difficulty
+	peace = Balance.LENGTHS[length].peace * 60.0
 	var worlds: Array[int] = [0]
 	worlds.append_array(enemies if enemies.size() == 2 else Reality.draw_enemies())
 	for i in worlds.size():
@@ -89,7 +92,7 @@ func total_time() -> float:
 
 
 func peace_time() -> float:
-	return Balance.LENGTHS[length].peace * 60.0
+	return peace
 
 
 ## Seconds until the first planet breaks through, 0 once the war has begun.
@@ -395,7 +398,7 @@ func strongest() -> Planet:
 # --- Saving ---
 
 func to_save() -> Dictionary:
-	return {"version": 2, "elapsed": elapsed, "length": length, "difficulty": difficulty,
+	return {"version": 2, "elapsed": elapsed, "peace": peace, "length": length, "difficulty": difficulty,
 		"asteroid_wait": _asteroid_wait, "event_wait": _event_wait,
 		"event": event, "event_left": _event_left, "shower_left": _shower_left,
 		"shots": shots.map(func(s: Shot) -> Dictionary: return s.to_save()),
@@ -406,6 +409,7 @@ func from_save(d: Dictionary) -> void:
 	elapsed = d.elapsed
 	length = int(d.length)
 	difficulty = int(d.difficulty)
+	peace = d.get("peace", Balance.LENGTHS[length].old_peace * 60.0)
 	_asteroid_wait = d.asteroid_wait
 	_event_wait = d.event_wait
 	for i in d.planets.size():

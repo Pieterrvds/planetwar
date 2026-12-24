@@ -19,6 +19,10 @@ var war: War
 var placing := -1
 ## 1 is normal, below 1 is slow motion.
 var speed := 1.0
+var _talk_wait := 3.0
+var _tap_wait := 0.0
+var _guard_wait := 0.0
+var _scare_wait := 0.0
 var breach: Breach
 
 var _spin := Vector2.ZERO
@@ -215,6 +219,8 @@ func _process(delta: float) -> void:
 				if state == State.PLAYING:
 					war.step(delta * minf(speed, 1.0))
 			_listen(delta)
+			_chatter(delta * minf(speed, 1.0))
+			_scare_wait -= delta
 			hud.lotte.watch(delta, war)
 			_save_wait -= delta
 			if _save_wait <= 0.0:
@@ -257,6 +263,53 @@ func _listen(delta: float) -> void:
 	if up < _domes_up:
 		Sound.play("dome_down", -4.0)
 	_domes_up = up
+
+
+## The little people make themselves heard, softly, when you look at them.
+func _chatter(delta: float) -> void:
+	_talk_wait -= delta
+	_tap_wait -= delta
+	if camera.view != ViewCamera.View.PLANET or camera.focus == null or not camera.focus.in_play():
+		return
+	var p := camera.focus
+	# The closer you are, the better you hear them.
+	var volume := lerpf(-9.0, -20.0, smoothstep(ViewCamera.NEAR, ViewCamera.START, camera.zoom))
+	var near := func(who: Person) -> bool: return who.visible and hud.overlay.faces_us(p, who.global_position, 0.25)
+	if _tap_wait <= 0.0:
+		var busy := p.handymen.filter(func(h: Handyman) -> bool: return h.at_work and near.call(h))
+		if not busy.is_empty():
+			_tap_wait = randf_range(1.0, 2.2)
+			Sound.play("hammer", volume - 3.0, randf_range(0.9, 1.15))
+			if _talk_wait <= 0.0:
+				_talk_wait = randf_range(5.0, 10.0)
+				var i := randi() % 4
+				Sound.play("mumble_%d" % (i + 1), volume, randf_range(0.92, 1.12))
+				hud.overlay.say(busy.pick_random(), [["Hmm, hmm...", "Where is my...", "This one goes here"].pick_random(),
+					["Mm-hm!", "Who built this?", "Almost..."].pick_random(), "La la laaa", ["Aha!", "Good as new!", "Tadaa!"].pick_random()][i])
+	# Soldiers get ready when something is on its way.
+	if _guard_wait > 0.0:
+		_guard_wait -= delta
+	elif war.shots.any(func(s: Shot) -> bool: return s.target == p and not s.info.beam and s.seconds_left() < 3.0):
+		var guards := p.people.filter(func(who: Person) -> bool: return who.role == Models.Role.SOLDIER and near.call(who))
+		if not guards.is_empty():
+			_guard_wait = randf_range(9.0, 16.0)
+			Sound.play("rifle", volume + 4.0)
+			get_tree().create_timer(0.45).timeout.connect(func() -> void: Sound.play("ready", volume + 1.0, randf_range(0.85, 1.1)))
+			hud.overlay.say(guards.pick_random(), ["Ready!", "Incoming!", "Positions!", "Eyes up!"].pick_random())
+
+
+## Whoever stands close to a hit gets a fright.
+func _scare(p: Planet, dir: Vector3, size: float) -> void:
+	if _scare_wait > 0.0 or camera.view != ViewCamera.View.PLANET or camera.focus != p:
+		return
+	var close: Array = p.people.filter(func(who: Person) -> bool:
+		return who.visible and who.dir.angle_to(dir) < 0.28 + size and hud.overlay.faces_us(p, who.global_position, 0.1))
+	close.append_array(p.handymen.filter(func(who: Person) -> bool: return who.dir.angle_to(dir) < 0.28 + size))
+	if close.is_empty():
+		return
+	_scare_wait = randf_range(1.6, 3.5)
+	Sound.play("aah_%d" % randi_range(1, 3), lerpf(-3.0, -11.0, smoothstep(ViewCamera.NEAR, ViewCamera.START, camera.zoom)), randf_range(0.85, 1.25))
+	hud.overlay.say(close.pick_random(), ["Aaah!", "Aah!", "Yikes!", "Whoa!", "Not my hat!", "Run!", "Mommy!"].pick_random())
 
 
 func _aim_weapons() -> void:
@@ -610,6 +663,7 @@ func _on_nuke_landed(shot: Shot) -> void:
 
 
 func _on_struck(at: Vector3, size: float, p: Planet) -> void:
+	_scare(p, p.to_local(at).normalized(), size)
 	var up := (at - p.global_position).normalized()
 	var at_sea := p.terrain.is_sea(p.to_local(at).normalized())
 	if at_sea:

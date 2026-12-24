@@ -117,16 +117,70 @@ func prism(base: Vector3, r0: float, r1: float, height: float, sides: int, color
 	return self
 
 
+## A small round thing with few triangles: an eye, a hand, a button.
+func bead(center: Vector3, radius: float, color: Color, squash := 1.0) -> ModelKit:
+	return ball(center, radius, color, squash, 1.0, 3, 6)
+
+
+## A smooth, bent tube through `points` with a radius at each of them. Rounded at both ends.
+## `flat` makes it thinner from front to back. Give one colour, or one for every point.
+func tube(points: Array, radii: Array, colors: Array, sides := 7, flat := 1.0, xf := Transform3D.IDENTITY) -> ModelKit:
+	var rings: Array[Array] = []
+	var last := points.size() - 1
+	var wide := func(i: int) -> float: return radii[mini(i, radii.size() - 1)]
+	for i in last + 1:
+		var along: Vector3 = (points[mini(i + 1, last)] - points[maxi(i - 1, 0)]).normalized()
+		var x := along.cross(Vector3.BACK if absf(along.z) < 0.8 else Vector3.UP).normalized()
+		var z := x.cross(along)
+		var color: Color = colors[mini(i, colors.size() - 1)]
+		var slope := 0.0
+		if last > 0:
+			var span: float = points[mini(i + 1, last)].distance_to(points[maxi(i - 1, 0)])
+			slope = (wide.call(maxi(i - 1, 0)) - wide.call(mini(i + 1, last))) / maxf(span, 0.0001)
+		# A half round cap closes both ends.
+		var steps: Array = [[0.0, 1.0]]
+		var radius: float = wide.call(i)
+		# Short, wide tubes such as a brim or a belt stay flat at the ends.
+		var cap := minf(radius * minf(1.0, flat), points[i].distance_to(points[1 if i == 0 else i - 1]) * 0.5)
+		if i == 0:
+			steps = [[-1.0, 0.0], [-0.7, 0.7], [0.0, 1.0]] if radius > 0.009 else [[-0.7, 0.0], [0.0, 1.0]]
+		elif i == last:
+			steps = [[0.0, 1.0], [0.7, 0.7], [1.0, 0.0]] if radius > 0.009 else [[0.0, 1.0], [0.7, 0.0]]
+		for s: Array in steps:
+			var ring: Array = []
+			for j in sides:
+				var a := TAU * j / sides
+				var out := x * cos(a) + z * sin(a) * flat
+				var normal := (x * cos(a) * flat + z * sin(a)).normalized() * float(s[1]) + along * (float(s[0]) + (slope if s[0] == 0.0 else 0.0))
+				ring.append([xf * (points[i] + out * radius * float(s[1]) + along * cap * float(s[0])),
+					(xf.basis * normal).normalized(), color])
+			rings.append(ring)
+	for i in rings.size() - 1:
+		for j in sides:
+			var a: Array = rings[i][j]
+			var b: Array = rings[i][(j + 1) % sides]
+			var c: Array = rings[i + 1][(j + 1) % sides]
+			var d: Array = rings[i + 1][j]
+			for t: Array in [[a, b, c], [a, c, d]]:
+				var n: Vector3 = (t[2][0] - t[0][0]).cross(t[1][0] - t[0][0])
+				if n.length_squared() < 1e-16:
+					continue
+				var order := [0, 1, 2] if n.dot(t[0][1] + t[1][1] + t[2][1]) > 0.0 else [0, 2, 1]
+				for o: int in order:
+					_corner(t[o][0], t[o][1], t[o][2])
+	return self
+
+
 ## Ball, or a dome when `part` is below 1.
-func ball(center: Vector3, radius: float, color: Color, squash := 1.0, part := 1.0) -> ModelKit:
-	var rings := 4 if part < 1.0 else 6
-	const SIDES := 10
+func ball(center: Vector3, radius: float, color: Color, squash := 1.0, part := 1.0, rings := 0, sides := 10) -> ModelKit:
+	if rings == 0:
+		rings = 4 if part < 1.0 else 6
 	for i in rings:
-		for j in SIDES:
+		for j in sides:
 			var d: Array[Vector3] = []
 			for k: Array in [[i, j], [i, j + 1], [i + 1, j + 1], [i + 1, j]]:
 				var lat: float = PI * part * k[0] / rings
-				var lon: float = TAU * k[1] / SIDES
+				var lon: float = TAU * k[1] / sides
 				d.append(Vector3(sin(lat) * cos(lon), cos(lat) * squash, sin(lat) * sin(lon)))
 			var p := d.map(func(v: Vector3) -> Vector3: return center + v * radius)
 			tri(p[0], p[1], p[2], color, center, d[0].normalized(), d[1].normalized(), d[2].normalized())

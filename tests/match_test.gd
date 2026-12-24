@@ -228,6 +228,7 @@ func _old_save() -> void:
 	war.arrive(war.planets[1])
 	_run(war, 60.0, Bot.new(war.player(), 0.5, 0.0))
 	var data: Dictionary = JSON.parse_string(JSON.stringify(war.to_save()))
+	data.erase("peace")
 	for p: Dictionary in data.planets:
 		for key in ["reality", "prey", "nuclear", "nukes_fired"]:
 			p.erase(key)
@@ -240,6 +241,7 @@ func _old_save() -> void:
 	root.add_child(copy)
 	copy.from_save(data)
 	_check(copy.planets[1].palette.name == "Ember" and copy.planets[2].palette.name == "Frost", "an old match keeps Ember and Frost")
+	_check(copy.peace_time() == Balance.LENGTHS[0].old_peace * 60.0, "an old match keeps its own quiet start")
 	_run(copy, 60.0)
 	_check(copy.elapsed > war.elapsed + 50.0 or copy.over, "an old match goes on")
 	war.free()
@@ -412,6 +414,17 @@ func _screens() -> void:
 	game = current_scene
 	_check(game.state == game.State.PLAYING, "the match continues")
 	_check(game.war.player().count(Balance.Kind.MINE, false) == 1, "your mine is still there")
+	# A hundred things at once still give a handful of sounds, and an alarm is always heard.
+	for round in 5:
+		for what: String in Sound.BATTLE:
+			Sound.play(what)
+		for what: String in Sound.WHISPERS:
+			Sound.play(what)
+	var playing: Callable = func() -> Array: return Sound.me._voices.filter(func(v: AudioStreamPlayer) -> bool: return v.playing)
+	_check(playing.call().size() <= Sound.MOST, "not too many sounds at once, now %d" % playing.call().size())
+	var before_alarm: int = playing.call().size()
+	Sound.play("siren")
+	_check(playing.call().size() == before_alarm + 1, "an alarm is always heard")
 	# Every speed, also slow motion.
 	for speed: float in [0.25, 0.5, 1.0, 3.0]:
 		game.hud.speed_chosen.emit(speed)

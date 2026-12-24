@@ -37,10 +37,11 @@ const COST_GROWTH := 0.16
 
 ## How long the planets take to collide. Prices and planet strength grow along with it.
 ## peace = minutes to build in silence before the first planet breaks through.
+## old_peace = the same for matches that were saved before this was made longer.
 const LENGTHS := [
-	{"name": "Quick", "minutes": 20.0, "peace": 2.0, "price": 0.4, "hp": 0.22, "bots": 0.6, "text": "20 minutes"},
-	{"name": "Standard", "minutes": 60.0, "peace": 4.0, "price": 1.0, "hp": 1.0, "bots": 1.0, "text": "1 hour"},
-	{"name": "Epic", "minutes": 180.0, "peace": 6.0, "price": 2.2, "hp": 7.0, "bots": 1.0, "text": "3 hours"},
+	{"name": "Quick", "minutes": 20.0, "peace": 3.5, "old_peace": 2.0, "price": 0.4, "hp": 0.22, "bots": 0.6, "text": "20 minutes"},
+	{"name": "Standard", "minutes": 60.0, "peace": 7.0, "old_peace": 4.0, "price": 1.0, "hp": 1.0, "bots": 1.0, "text": "1 hour"},
+	{"name": "Epic", "minutes": 180.0, "peace": 10.0, "old_peace": 6.0, "price": 2.2, "hp": 7.0, "bots": 1.0, "text": "3 hours"},
 ]
 
 ## income = how fast the bots earn, pause = how long they hesitate, focus = how often they pick you,

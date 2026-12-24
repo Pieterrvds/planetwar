@@ -6,8 +6,11 @@ var camera: ViewCamera
 var war: War
 var selected: Building
 var pulse := 0.0
+var _paper := StyleBoxFlat.new()
 
 var _floats: Array[Dictionary] = []
+## What the little people say: who, words, age.
+var _bubbles: Array[Dictionary] = []
 
 
 func _init() -> void:
@@ -19,8 +22,37 @@ func pop(at: Vector2, words: String, color: Color) -> void:
 	_floats.append({"at": at, "text": words, "color": color, "age": 0.0})
 
 
+## A speech bubble above someone's head. Nobody talks twice at once.
+func say(who: Person, words: String) -> void:
+	if _bubbles.size() < 4 and not _bubbles.any(func(b: Dictionary) -> bool: return is_instance_valid(b.who) and b.who == who):
+		_bubbles.append({"who": who, "text": words, "age": 0.0})
+
+
+func _draw_bubbles(planet: Planet) -> void:
+	for b in _bubbles:
+		if not is_instance_valid(b.who) or b.who.get_parent() != planet or not faces_us(planet, b.who.global_position):
+			continue
+		var up: Vector3 = (b.who.global_position - planet.global_position).normalized()
+		var at := camera.unproject_position(b.who.global_position + up * 0.2)
+		var size := int(clampf(190.0 / camera.zoom, 17.0, 30.0))
+		var wide := Ui.BOLD.get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + size * 0.9
+		var grow := minf(1.0, b.age * 7.0)
+		var fade := clampf((1.7 - b.age) * 3.0, 0.0, 1.0)
+		var box := Rect2(at + Vector2(-wide * 0.5, -size * 2.1) * grow, Vector2(wide, size * 1.5) * grow)
+		var paper := Color(1, 1, 1, 0.93 * fade)
+		_paper.bg_color = paper
+		_paper.set_corner_radius_all(int(size * 0.6))
+		draw_style_box(_paper, box)
+		draw_colored_polygon(PackedVector2Array([at + Vector2(-size * 0.3, -size * 0.62) * grow, at + Vector2(size * 0.3, -size * 0.62) * grow, at]), paper)
+		draw_string(Ui.BOLD, box.position + Vector2(size * 0.45, size * 1.1) * grow, b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(size * grow) + 1, Color(0.1, 0.12, 0.2, fade))
+
+
 func _process(delta: float) -> void:
 	pulse += delta
+	for b in _bubbles.duplicate():
+		b.age += delta
+		if b.age > 1.7:
+			_bubbles.erase(b)
 	for f in _floats.duplicate():
 		f.age += delta
 		if f.age > 1.5:
@@ -40,6 +72,7 @@ func _draw() -> void:
 		_draw_domes(camera.focus)
 		_draw_selected(camera.focus)
 		_draw_health(camera.focus)
+		_draw_bubbles(camera.focus)
 	if camera.view == ViewCamera.View.MAP:
 		_draw_names()
 	if camera.view != ViewCamera.View.CINEMA:

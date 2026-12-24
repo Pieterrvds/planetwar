@@ -482,7 +482,7 @@ func _match_handymen() -> void:
 			h.hut = b
 			h.visible = _detail
 			add_child(h)
-			h.setup(self, beside(b.dir, random_dir()), _handyman_poses())
+			h.setup(self, beside(b.dir, random_dir()), _handyman_looks())
 			handymen.append(h)
 			here += 1
 
@@ -758,34 +758,32 @@ func _match_people() -> void:
 		var p := Person.new()
 		p.visible = _detail
 		add_child(p)
-		p.setup(self, beside(origin, random_dir()), _poses(people.size()))
+		p.setup(self, beside(origin, random_dir()), _looks(people.size() % 12))
+		p.role = _role(people.size() % 12)
 		people.append(p)
 	while people.size() > wanted:
 		var gone: Person = people.pop_back()
 		gone.queue_free()
 
 
-## The meshes of one inhabitant: left leg first, standing, right leg first.
-func _poses(number: int) -> Array[ArrayMesh]:
-	var poses: Array[ArrayMesh] = []
+func _role(number: int) -> Models.Role:
+	return [Models.Role.CIVILIAN, Models.Role.WORKER, Models.Role.SOLDIER, Models.Role.CIVILIAN, Models.Role.SCIENTIST][number % 5]
+
+
+## Makes the meshes of one inhabitant.
+func _looks(number: int) -> Callable:
 	if PlanetTerrain.blind:
-		return poses
-	const ROLES := [Models.Role.CIVILIAN, Models.Role.WORKER, Models.Role.SOLDIER, Models.Role.CIVILIAN, Models.Role.SCIENTIST]
+		return Callable()
 	var suit: Color = palette.suits[number % palette.suits.size()]
 	var skin: Color = palette.skin
 	# People do not all look the same.
-	skin = [skin, skin.darkened(0.42), skin.lightened(0.18), skin.darkened(0.22)][number * 7 % 4]
-	for step in [-1, 0, 1]:
-		poses.append(Models.person(suit, skin, ROLES[number % ROLES.size()], number * 3 + 1, step))
-	return poses
+	skin = [skin, skin.darkened(0.32), skin.lightened(0.18), skin.darkened(0.22)][number * 7 % 4]
+	return func(pose: Models.Pose) -> ArrayMesh: return Models.person(suit, skin, _role(number), number * 3 + 1, pose)
 
 
-func _handyman_poses() -> Array[ArrayMesh]:
-	var poses: Array[ArrayMesh] = []
-	if not PlanetTerrain.blind:
-		for step in [-1, 0, 1]:
-			poses.append(Models.handyman(palette.skin, step))
-	return poses
+func _handyman_looks() -> Callable:
+	var skin: Color = palette.skin
+	return Callable() if PlanetTerrain.blind else func(pose: Models.Pose) -> ArrayMesh: return Models.handyman(skin, pose)
 
 
 ## A spot at the edge of a building, on the side of `from`.

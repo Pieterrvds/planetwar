@@ -8,9 +8,15 @@ var dir: Vector3
 ## The building this person is walking to or working on.
 var site: Building
 var at_work := false
+var role := Models.Role.CIVILIAN
 
 var _planet: Planet
-var _poses: Array[ArrayMesh] = []
+## Gives the mesh for a Models.Pose. Made the first time it is needed.
+var _pose: Callable
+var _shown := -1
+var _known := {}
+
+static var _next_make := 0
 var _target: Vector3
 var _speed := 1.0
 var _pause := 0.0
@@ -21,13 +27,12 @@ var _ground := 0.0
 var _ground_timer := 0.0
 
 
-func setup(planet: Planet, start: Vector3, poses: Array[ArrayMesh]) -> void:
+func setup(planet: Planet, start: Vector3, pose: Callable) -> void:
 	_planet = planet
 	dir = start
 	_target = start
-	_poses = poses
-	if not _poses.is_empty():
-		mesh = _poses[1]
+	_pose = pose
+	_strike(Models.Pose.STAND)
 	_ground = planet.terrain.surface_radius(dir)
 	_place(0.0)
 
@@ -70,14 +75,25 @@ func tick(delta: float) -> void:
 	elif at_work:
 		hop = absf(sin(_clock * 9.0)) * 0.015
 	_place(hop)
-	if not _poses.is_empty():
-		var step := 1
-		if moving:
-			step = [0, 1, 2, 1][int(_clock * (14.0 if _panic > 0.0 else 8.0)) % 4]
-		elif at_work:
-			step = 0 if int(_clock * 5.0) % 2 == 0 else 1
-		if mesh != _poses[step]:
-			mesh = _poses[step]
+	if moving:
+		_strike(int(_clock * (14.0 if _panic > 0.0 else 8.0)) % 4)
+	elif at_work:
+		_strike(Models.Pose.WORK if int(_clock * 4.0) % 2 == 0 else Models.Pose.STAND)
+	else:
+		_strike(Models.Pose.STAND)
+
+
+func _strike(pose: int) -> void:
+	if pose == _shown or not _pose.is_valid():
+		return
+	# Making a mesh takes a moment, so only one person at a time gets a new one.
+	var frame := Engine.get_process_frames()
+	if _shown < 0 or _known.has(pose) or frame >= _next_make:
+		if not _known.has(pose) and _shown >= 0:
+			_next_make = frame + 3
+		_known[pose] = true
+		_shown = pose
+		mesh = _pose.call(pose)
 
 
 func _next_stroll() -> Vector3:

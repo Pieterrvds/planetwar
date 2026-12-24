@@ -139,3 +139,58 @@ x = t(sec)
 save("nuke_hit", grit(mix((0, 2.0 * fade(low(noise(0.2), 9000), decay=5)), (0.02, 3.0 * fade(sweep(62, 15, 5.0), decay=2.6)),
                           (0.02, 4.5 * fade(low(noise(sec), 1900 * np.exp(-1.7 * x) + 45), decay=3.6)), (0.9, 2.2 * fade(low(noise(5.5), 160), 0.7, 2.8)),
                           (1.7, 1.2 * fade(low(noise(4.0), 420), 0.5, 4))), 1.5), 0.98)
+
+# --- Voices of the little people. No words, only funny noises. ---
+VOWELS = {"a": (800, 1200, 2700), "o": (460, 850, 2500), "e": (480, 1850, 2600), "i": (300, 2250, 3000), "u": (330, 800, 2400), "m": (240, 950, 2200)}
+
+
+def voice(sec, pitch, path, size=1.25, breath=0.02):
+    """Sings a line. pitch = (share, Hz) pairs, path = (share, vowel) pairs, a bigger size sounds like a smaller person."""
+    f0 = shape(sec, *pitch) * (1 + 0.018 * np.sin(2 * np.pi * 6.5 * t(sec)))
+    where = [p[0] for p in path]
+    along = np.linspace(0, 1, len(f0))
+    formants = [np.interp(along, where, [VOWELS[p[1]][k] * size for p in path]) for k in range(3)]
+    hum = np.interp(along, where, [0.25 if p[1] == "m" else 1.0 for p in path])
+    turn = 2 * np.pi * np.cumsum(f0) / RATE
+    out = np.zeros(len(f0))
+    for n in range(1, 34):
+        f = n * f0
+        level = sum(a * np.exp(-((f - c) / w) ** 2) for c, w, a in zip(formants, (110, 150, 230), (1.0, 0.6, 0.28))) + 0.06 / n
+        level *= np.where(f > formants[0] * 1.5, hum, 1.0) * (f < RATE * 0.45)
+        out += np.sin(n * turn) * level
+    return out + breath * noise(sec)
+
+
+# Someone gets a fright.
+save("aah_1", voice(0.75, ((0, 420), (0.18, 760), (0.5, 690), (1, 330)), ((0, "e"), (0.12, "a"), (1, "a"))) * shape(0.75, (0, 0), (0.06, 1), (0.6, 0.85), (1, 0)), 0.6)
+save("aah_2", voice(0.95, ((0, 260), (0.12, 520), (0.8, 470), (1, 300)), ((0, "a"), (0.7, "a"), (1, "o")), 1.1) * shape(0.95, (0, 0), (0.05, 1), (0.7, 0.8), (1, 0)) * (1 + 0.35 * np.sin(2 * np.pi * 11 * t(0.95))), 0.6)
+save("aah_3", mix((0, voice(0.16, ((0, 600), (1, 820)), ((0, "u"), (1, "u"))) * shape(0.16, (0, 0), (0.2, 1), (0.8, 0.8), (1, 0))),
+                  (0.2, voice(0.6, ((0, 640), (0.2, 900), (1, 420)), ((0, "a"), (0.6, "a"), (1, "i")), 1.35) * shape(0.6, (0, 0), (0.06, 1), (0.5, 0.8), (1, 0)))), 0.6)
+
+
+def syllables(*parts):
+    """(length, from Hz, to Hz, vowel, vowel) one after the other."""
+    at = 0.0
+    out = []
+    for sec, a, b, v, w in parts:
+        out.append((at, voice(sec, ((0, a), (1, b)), ((0, v), (0.35, w), (1, w)), 1.1, 0.01) * shape(sec, (0, 0), (0.15, 1), (0.7, 0.8), (1, 0))))
+        at += sec * 0.95
+    return mix(*out)
+
+
+# The handyman mumbles to himself, hums a tune, and is pleased.
+save("mumble_1", syllables((0.16, 170, 190, "m", "u"), (0.13, 200, 180, "m", "o"), (0.2, 175, 150, "u", "m"), (0.12, 160, 210, "m", "a"), (0.3, 205, 140, "o", "m")), 0.5)
+save("mumble_2", syllables((0.22, 150, 165, "m", "m"), (0.14, 180, 220, "o", "e"), (0.13, 210, 190, "m", "u"), (0.32, 180, 130, "a", "m")), 0.5)
+save("mumble_3", syllables((0.2, 196, 196, "m", "m"), (0.2, 247, 247, "m", "m"), (0.2, 294, 294, "m", "u"), (0.2, 247, 247, "m", "m"), (0.42, 196, 190, "u", "m")), 0.5)
+save("mumble_4", syllables((0.14, 180, 200, "m", "a"), (0.4, 210, 330, "a", "a")), 0.5)
+# Soldiers: a short shout and a rifle that is made ready.
+save("ready", syllables((0.13, 230, 250, "o", "u"), (0.24, 300, 220, "a", "a")), 0.5)
+
+
+def click(hz, sec=0.05, decay=9):
+    return fade(low(noise(sec), hz), 0.0008, decay) * 2 + 0.35 * bell(hz * 0.6, sec, decay)
+
+
+save("rifle", mix((0, 0.8 * click(3200)), (0.035, 0.25 * fade(low(noise(0.09), 4200), 0.02, 2)), (0.13, 1.1 * click(2300, 0.07)), (0.3, 0.6 * click(3900, 0.04)), (0.335, 1.2 * click(1700, 0.08))), 0.6)
+tap = mix((0, 0.8 * fade(sweep(420, 180, 0.07), 0.001, 7)), (0, 0.5 * bell(1650, 0.16, 10)), (0, fade(low(noise(0.03), 3500), 0.0005, 8)))
+save("hammer", mix((0, tap), (0.24, 0.8 * tap), (0.48, 0.95 * tap)), 0.5)
