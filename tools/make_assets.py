@@ -88,6 +88,18 @@ save("quake", fade(low(noise(3.0), 90 + 50 * np.sin(2 * np.pi * 1.3 * t(3.0))), 
 save("win", mix(*[(i * 0.17, bell(f, 1.4, 5)) for i, f in enumerate([392, 494, 587, 784, 988])]), 0.6)
 save("lose", mix(*[(i * 0.32, bell(f, 1.6, 4)) for i, f in enumerate([330, 294, 247, 165])]), 0.6)
 
+# The breach: a rising roar, cracks, and the burst at 6 seconds. Timed with scripts/breach.gd.
+x = t(6.0)
+rise = low(noise(6.0), 60 + 1500 * (x / 6) ** 3) * (x / 6) ** 1.6 * 2.6
+drone = np.sin(2 * np.pi * np.cumsum(34 + 26 * (x / 6) ** 2) / RATE) * (0.25 + 0.75 * x / 6)
+howl = 0.28 * np.sin(2 * np.pi * np.cumsum(180 + 420 * (x / 6) ** 3 + 14 * np.sin(2 * np.pi * 5.5 * x)) / RATE) * (x / 6) ** 2
+tail = noise(5.0)
+save("breach", mix((0, (rise + drone + howl) * np.minimum(1, (6.0 - x) / 0.05)),
+                   (1.2, 0.9 * fade(low(noise(0.5), 4000), decay=9)), (2.1, 1.0 * fade(low(noise(0.4), 5000), decay=9)),
+                   (3.5, 1.5 * fade(low(noise(0.8), 3500), decay=7)),
+                   (6.0, 4.2 * fade(low(tail, 2400 * np.exp(-1.6 * t(5.0)) + 50), decay=4.5)),
+                   (6.0, 2.6 * fade(sweep(95, 19, 4.0), decay=3)), (6.0, 0.8 * fade(sweep(900, 60, 1.2), decay=5))), 0.97)
+
 # Music: four slow chords that melt into each other and loop without a seam.
 BAR = 9.0
 total = int(BAR * 4 * RATE)
@@ -139,3 +151,4 @@ def tile_noise(size, cells, octaves, gain=0.5):
 cracks = 1 - np.abs(tile_noise(512, 6, 4) * 2 - 1)
 rgb = np.stack([tile_noise(512, 4, 6, 0.55), tile_noise(512, 16, 5, 0.65), cracks], -1)
 Image.fromarray((rgb * 255).astype("uint8")).save("textures/noise.png", optimize=True)
+save("talk", mix(*[(i * 0.075, 0.8 * fade(np.sin(2 * np.pi * f * t(0.07)) + 0.3 * np.sin(4 * np.pi * f * t(0.07)), 0.01, 2)) for i, f in enumerate([520, 640, 560, 710, 600])]), 0.35)

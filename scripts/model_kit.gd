@@ -1,0 +1,165 @@
+class_name ModelKit
+extends RefCounted
+## Builds the models in code. Colour goes in the vertices; glow and metal go in the UVs,
+## so a whole building is a single draw call.
+
+static var _material: ShaderMaterial
+static var _ruin_material: ShaderMaterial
+
+var glow := 0.0
+var metal := 0.0
+
+var _verts := PackedVector3Array()
+var _normals := PackedVector3Array()
+var _colors := PackedColorArray()
+var _uvs := PackedVector2Array()
+
+
+static func material() -> ShaderMaterial:
+	if _material == null:
+		_material = ShaderMaterial.new()
+		_material.shader = preload("res://shaders/model.gdshader")
+		_material.set_shader_parameter("noise", preload("res://textures/noise.png"))
+	return _material
+
+
+static func ruin_material() -> ShaderMaterial:
+	if _ruin_material == null:
+		_ruin_material = material().duplicate()
+		_ruin_material.set_shader_parameter("burnt", 1.0)
+	return _ruin_material
+
+
+static func light_material(color: Color, energy := 1.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(color.r * energy, color.g * energy, color.b * energy, color.a)
+	if color.a < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return m
+
+
+## Sets glow and metal for the parts that follow.
+func look(new_metal := 0.0, new_glow := 0.0) -> ModelKit:
+	metal = new_metal
+	glow = new_glow
+	return self
+
+
+func _corner(v: Vector3, n: Vector3, c: Color) -> void:
+	_verts.append(v)
+	_normals.append(n)
+	_colors.append(c)
+	_uvs.append(Vector2(glow, metal))
+
+
+## Adds a triangle that faces away from `inside`. Give normals for a rounded look.
+func tri(a: Vector3, b: Vector3, c: Vector3, color: Color, inside: Vector3,
+		na := Vector3.ZERO, nb := Vector3.ZERO, nc := Vector3.ZERO) -> void:
+	var n := (c - a).cross(b - a)
+	if n.length_squared() < 1e-14:
+		return
+	if n.dot((a + b + c) / 3.0 - inside) < 0.0:
+		var t := b
+		b = c
+		c = t
+		t = nb
+		nb = nc
+		nc = t
+		n = -n
+	n = n.normalized()
+	_corner(a, na if na != Vector3.ZERO else n, color)
+	_corner(b, nb if nb != Vector3.ZERO else n, color)
+	_corner(c, nc if nc != Vector3.ZERO else n, color)
+
+
+func quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, inside: Vector3) -> void:
+	tri(a, b, c, color, inside)
+	tri(a, c, d, color, inside)
+
+
+func box(center: Vector3, size: Vector3, color: Color, xf := Transform3D.IDENTITY) -> ModelKit:
+	var h := size * 0.5
+	var p: Array[Vector3] = []
+	for i in 8:
+		p.append(xf * (center + Vector3(
+			h.x if i & 1 else -h.x, h.y if i & 2 else -h.y, h.z if i & 4 else -h.z)))
+	var mid := xf * center
+	for f: Array in [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]]:
+		quad(p[f[0]], p[f[1]], p[f[2]], p[f[3]], color, mid)
+	return self
+
+
+## Cylinder, cone or anything in between, standing on `base`. Rounded from 8 sides up.
+func prism(base: Vector3, r0: float, r1: float, height: float, sides: int, color: Color,
+		xf := Transform3D.IDENTITY) -> ModelKit:
+	var top := base + Vector3.UP * height
+	var mid := xf * (base + Vector3.UP * height * 0.5)
+	for i in sides:
+		var a := TAU * i / sides
+		var b := TAU * (i + 1) / sides
+		var da := Vector3(cos(a), 0, sin(a))
+		var db := Vector3(cos(b), 0, sin(b))
+		var na := Vector3.ZERO
+		var nb := Vector3.ZERO
+		if sides >= 8:
+			var slope := Vector3.UP * (r0 - r1) / maxf(height, 0.001)
+			na = (xf.basis * (da + slope)).normalized()
+			nb = (xf.basis * (db + slope)).normalized()
+		var a0 := xf * (base + da * r0)
+		var b0 := xf * (base + db * r0)
+		var a1 := xf * (top + da * r1)
+		var b1 := xf * (top + db * r1)
+		tri(a0, b0, b1, color, mid, na, nb, nb)
+		tri(a0, b1, a1, color, mid, na, nb, na)
+		tri(xf * base, a0, b0, color, mid)
+		tri(xf * top, a1, b1, color, mid)
+	return self
+
+
+## Ball, or a dome when `part` is below 1.
+func ball(center: Vector3, radius: float, color: Color, squash := 1.0, part := 1.0) -> ModelKit:
+	var rings := 4 if part < 1.0 else 6
+	const SIDES := 10
+	for i in rings:
+		for j in SIDES:
+			var d: Array[Vector3] = []
+			for k: Array in [[i, j], [i, j + 1], [i + 1, j + 1], [i + 1, j]]:
+				var lat: float = PI * part * k[0] / rings
+				var lon: float = TAU * k[1] / SIDES
+				d.append(Vector3(sin(lat) * cos(lon), cos(lat) * squash, sin(lat) * sin(lon)))
+			var p := d.map(func(v: Vector3) -> Vector3: return center + v * radius)
+			tri(p[0], p[1], p[2], color, center, d[0].normalized(), d[1].normalized(), d[2].normalized())
+			tri(p[0], p[2], p[3], color, center, d[0].normalized(), d[2].normalized(), d[3].normalized())
+	return self
+
+
+func rock(radius: float, color: Color, rng: RandomNumberGenerator) -> ModelKit:
+	var points := {}
+	const RINGS := 6
+	const SIDES := 9
+	for i in RINGS:
+		for j in SIDES:
+			var p: Array[Vector3] = []
+			for k: Array in [[i, j], [i, j + 1], [i + 1, j + 1], [i + 1, j]]:
+				var key := Vector2i(k[0], k[1] % SIDES if k[0] > 0 and k[0] < RINGS else 0)
+				if not points.has(key):
+					var lat := PI * key.x / RINGS
+					var lon := TAU * key.y / SIDES
+					points[key] = Vector3(sin(lat) * cos(lon), cos(lat), sin(lat) * sin(lon)) * radius * rng.randf_range(0.7, 1.2)
+				p.append(points[key])
+			quad(p[0], p[1], p[2], p[3], color.darkened(rng.randf() * 0.25), Vector3.ZERO)
+	return self
+
+
+func mesh() -> ArrayMesh:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = _verts
+	arrays[Mesh.ARRAY_NORMAL] = _normals
+	arrays[Mesh.ARRAY_COLOR] = _colors
+	arrays[Mesh.ARRAY_TEX_UV] = _uvs
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	m.surface_set_material(0, material())
+	return m
