@@ -19,6 +19,7 @@ static var _dirs := PackedVector3Array()
 static var _faces := PackedInt32Array()
 
 var palette: Dictionary
+var _sea := SEA
 var slots: Array[Vector3] = []
 ## Each crater is [direction, size].
 var craters: Array = []
@@ -38,13 +39,18 @@ var _verts := PackedVector3Array()
 var _ground := MeshInstance3D.new()
 var _clouds := MeshInstance3D.new()
 var _dirty := false
+var _harbours: Array[Vector3] = []
+var _harbours_known := false
+var _moons: Array[MeshInstance3D] = []
+var _time := randf() * 100.0
 var _upload_wait := 0.0
 
 
 func generate(world_seed: int, look: Dictionary) -> void:
 	palette = look
+	_sea = SEA + float(palette.water)
 	_land.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_land.frequency = 0.62
+	_land.frequency = 0.62 * palette.size
 	_land.fractal_octaves = 5
 	_land.fractal_gain = 0.48
 	_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -83,6 +89,10 @@ func generate(world_seed: int, look: Dictionary) -> void:
 
 func _process(delta: float) -> void:
 	_clouds.rotate_y(delta * 0.006)
+	_time += delta
+	for i in _moons.size():
+		var a := _time * (0.09 - 0.03 * i) + i * 2.4
+		_moons[i].position = Vector3(cos(a), 0.35 * sin(a * 1.0 + i), sin(a)) * (4.7 + 0.7 * i)
 	_upload_wait -= delta
 	if _dirty and _upload_wait <= 0.0:
 		_upload()
@@ -101,7 +111,45 @@ func surface_radius(dir: Vector3) -> float:
 
 
 func is_land(dir: Vector3) -> bool:
-	return _land.get_noise_3dv(dir) > SEA + 0.02
+	return _land.get_noise_3dv(dir) > _sea + 0.02
+
+
+## Deep enough for a ship.
+func is_sea(dir: Vector3) -> bool:
+	return _land.get_noise_3dv(dir) < _sea - 0.012
+
+
+## Open water with room to turn around.
+func is_open_sea(dir: Vector3) -> bool:
+	if not is_sea(dir):
+		return false
+	var side := dir.cross(Vector3.RIGHT if absf(dir.x) < 0.9 else Vector3.UP).normalized()
+	var wet := 0
+	for i in 8:
+		if is_sea(dir.rotated(side.rotated(dir, TAU * i / 8.0), 0.17)):
+			wet += 1
+	return wet >= 6
+
+
+## Spots where a ship can be launched, spread over the oceans.
+func harbours() -> Array[Vector3]:
+	if not _harbours_known:
+		_harbours_known = true
+		for dir in _spread(150):
+			if is_open_sea(dir):
+				_harbours.append(dir)
+	return _harbours
+
+
+## The launch spot closest to a point, or zero when that point is not at sea.
+func water_near(dir: Vector3) -> Vector3:
+	if is_open_sea(dir):
+		return dir
+	var best := Vector3.ZERO
+	for h in harbours():
+		if h.dot(dir) > cos(0.22) and (best == Vector3.ZERO or h.dot(dir) > best.dot(dir)):
+			best = h
+	return best
 
 
 func is_wild(dir: Vector3) -> bool:
@@ -157,11 +205,11 @@ func _reshape_wounds() -> void:
 
 
 func _base_radius(dir: Vector3) -> float:
-	var n := _land.get_noise_3dv(dir) - SEA
+	var n := _land.get_noise_3dv(dir) - _sea
 	var r := Balance.PLANET_RADIUS
 	if n > 0.0:
 		var ridge := (_ridge.get_noise_3dv(dir) + 1.0) * 0.5
-		r += minf(n, 0.1) * 0.55 + smoothstep(0.12, 0.42, n) * (0.06 + 0.3 * ridge * ridge)
+		r += minf(n, 0.1) * 0.55 + smoothstep(0.12, 0.42, n) * (0.06 + 0.3 * ridge * ridge) * float(palette.peaks)
 	else:
 		r += maxf(n, -0.2) * 0.8
 	for s in slots:
@@ -199,7 +247,7 @@ func _shape_point(i: int, near: Array) -> void:
 
 
 func _base_color(dir: Vector3) -> Color:
-	var n := _land.get_noise_3dv(dir) - SEA
+	var n := _land.get_noise_3dv(dir) - _sea
 	var wild := _wild.get_noise_3dv(dir)
 	var ridge := (_ridge.get_noise_3dv(dir) + 1.0) * 0.5
 	var color: Color = palette.shore
@@ -213,15 +261,21 @@ func _base_color(dir: Vector3) -> Color:
 	return color
 
 
-func _pick_slots() -> void:
-	slots.clear()
-	const POINTS := 104
-	for i in POINTS:
-		var y := 1.0 - 2.0 * (i + 0.5) / POINTS
+## Points spread evenly over the whole planet.
+static func _spread(count: int) -> PackedVector3Array:
+	var points := PackedVector3Array()
+	for i in count:
+		var y := 1.0 - 2.0 * (i + 0.5) / count
 		var ring := sqrt(1.0 - y * y)
 		var angle := i * PI * (3.0 - sqrt(5.0))
-		var dir := Vector3(cos(angle) * ring, y, sin(angle) * ring)
-		var n := _land.get_noise_3dv(dir) - SEA
+		points.append(Vector3(cos(angle) * ring, y, sin(angle) * ring))
+	return points
+
+
+func _pick_slots() -> void:
+	slots.clear()
+	for dir in _spread(104):
+		var n := _land.get_noise_3dv(dir) - _sea
 		if n > 0.035 and n < 0.42:
 			slots.append(dir)
 	# Drop spots evenly so the rest stay spread over the whole planet.
@@ -308,7 +362,8 @@ func _upload() -> void:
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	if _ground.material_override == null:
 		var mat := _shader(preload("res://shaders/ground.gdshader"))
-		mat.set_shader_parameter("air", palette.air)
+		for key: String in ["air", "vein", "veins", "plates"]:
+			mat.set_shader_parameter(key, palette[key])
 		_ground.material_override = mat
 	_ground.mesh = m
 
@@ -340,8 +395,48 @@ func _add_sea_and_sky() -> void:
 	var clouds := _shader(preload("res://shaders/clouds.gdshader"))
 	clouds.set_shader_parameter("tint", palette.cloud)
 	clouds.set_shader_parameter("amount", palette.clouds)
+	clouds.set_shader_parameter("lightning", palette.lightning)
 	_ball(Balance.PLANET_RADIUS * 1.2, _clouds, clouds)
 	var air := ShaderMaterial.new()
 	air.shader = preload("res://shaders/air.gdshader")
 	air.set_shader_parameter("tint", palette.air)
 	_ball(Balance.PLANET_RADIUS * 1.13, MeshInstance3D.new(), air)
+	_add_rings()
+	for look: Array in palette.moons:
+		_add_moon(look[0], look[1])
+
+
+func _add_rings() -> void:
+	var colors: Array = palette.rings
+	if colors.is_empty():
+		return
+	var mat := _shader(preload("res://shaders/rings.gdshader"))
+	mat.set_shader_parameter("one", colors[0])
+	mat.set_shader_parameter("two", colors[1])
+	mat.set_shader_parameter("three", colors[-1])
+	var sheet := PlaneMesh.new()
+	sheet.size = Vector2.ONE * 9.8
+	var node := MeshInstance3D.new()
+	node.mesh = sheet
+	node.material_override = mat
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.rotation = Vector3(0.38, 0.0, 0.2)
+	add_child(node)
+
+
+func _add_moon(color: Color, size: float) -> void:
+	var moon := MeshInstance3D.new()
+	var ball := SphereMesh.new()
+	ball.radius = size
+	ball.height = size * 2.0
+	ball.radial_segments = 24
+	ball.rings = 12
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color.lightened(0.15)
+	mat.albedo_texture = preload("res://textures/noise.png")
+	mat.roughness = 1.0
+	moon.mesh = ball
+	moon.material_override = mat
+	moon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(moon)
+	_moons.append(moon)

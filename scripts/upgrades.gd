@@ -7,6 +7,8 @@ extends RefCounted
 ## Stats named in Planet.SHARED count for the whole planet.
 
 const TIERS := 5
+## Each path has its own colour, on the buildings and in the menus.
+const COLORS := [Color("ff5340"), Color("ffb62e"), Color("45b4ff")]
 const SIDE_LIMIT := 2
 const TIER_COST := [70.0, 160.0, 520.0, 1700.0, 6400.0]
 
@@ -14,6 +16,7 @@ const PRICE := {
 	Balance.Kind.HOUSE: 0.85, Balance.Kind.LAB: 1.0, Balance.Kind.BASE: 0.9, Balance.Kind.MINE: 0.85,
 	Balance.Kind.SOLAR: 0.7, Balance.Kind.CANNON: 1.0, Balance.Kind.LASER: 1.15, Balance.Kind.SHIELD: 1.0,
 	Balance.Kind.WORKSHOP: 0.6, Balance.Kind.WIND: 0.6, Balance.Kind.REACTOR: 1.8,
+	Balance.Kind.SHIP: 1.1,
 }
 
 const BASE := {
@@ -25,9 +28,11 @@ const BASE := {
 	Balance.Kind.CANNON: {"damage": 11.0, "reload": 8.0, "energy": 4.0, "shots": 1.0, "accuracy": 0.3, "crater": 1.0,
 		"pierce": 0.0, "raze": 1.6, "drain": 0.0, "flight": 1.0},
 	Balance.Kind.LASER: {"damage": 7.0, "reload": 4.0, "energy": 4.5, "shots": 1.0, "accuracy": 0.6, "crater": 0.6,
-		"pierce": 0.25, "raze": 0.8, "drain": 0.0, "flight": 0.35},
+		"pierce": 0.25, "raze": 0.8, "drain": 0.0, "flight": 0.13},
 	Balance.Kind.SHIELD: {"strength": 110.0, "time": 9.0, "cooldown": 32.0, "energy": 16.0, "reflect": 0.0,
 		"auto": 0.0, "range": 1.0},
+	Balance.Kind.SHIP: {"damage": 13.0, "reload": 9.0, "energy": 4.5, "shots": 1.0, "accuracy": 0.4, "crater": 1.0,
+		"pierce": 0.0, "raze": 1.5, "drain": 0.0, "flight": 0.9, "speed": 1.0, "mend": 1.2, "dodge": 0.0},
 	Balance.Kind.WIND: {"energy": 0.8},
 	Balance.Kind.REACTOR: {"energy": 5.0},
 	Balance.Kind.WORKSHOP: {"fix": 5.0, "rest": 14.0, "men": 1.0, "walk": 1.0},
@@ -191,9 +196,9 @@ const PATHS := {
 		["Precision",
 			["Targeting", "Hits your target far more often", {"accuracy": 0.2}],
 			["Light Casings", "Shots cost 35% less energy", {"x_energy": 0.65}],
-			["Guided Shells", "50% more damage, better aim", {"x_damage": 1.5, "accuracy": 0.15}],
-			["Shock Shells", "80% more damage, drains energy", {"x_damage": 1.8, "drain": 5.0}],
-			["Smart Swarm", "Fires 3 guided shells", {"shots": 2.0, "accuracy": 0.2, "x_damage": 1.3}]],
+			["Guided Missile", "50% more damage, follows ships", {"x_damage": 1.5, "accuracy": 0.15, "home": 1.0}],
+			["Shock Missile", "80% more damage, drains energy", {"x_damage": 1.8, "drain": 5.0}],
+			["Smart Swarm", "Fires 3 guided missiles", {"shots": 2.0, "accuracy": 0.2, "x_damage": 1.3}]],
 	],
 	Balance.Kind.LASER: [
 		["Power",
@@ -215,6 +220,26 @@ const PATHS := {
 			["Phase Shift", "Pierces 40% more, 40% more damage", {"pierce": 0.4, "x_damage": 1.4}],
 			["Rift Lance", "Ignores shields, triple damage", {"pierce": 1.0, "x_damage": 3.0}]],
 	],
+	Balance.Kind.SHIP: [
+		["Firepower",
+			["Bigger Guns", "30% more damage", {"x_damage": 1.3}],
+			["Long Barrels", "20% more damage, better aim", {"x_damage": 1.2, "accuracy": 0.15}],
+			["Battleship", "Double damage, big craters", {"x_damage": 2.0, "crater": 0.15}],
+			["Railgun", "80% more damage, pierces shields", {"x_damage": 1.8, "pierce": 0.3}],
+			["Leviathan", "Triple damage", {"x_damage": 3.0, "crater": 0.15}]],
+		["Missiles",
+			["Quick Loader", "Reloads 18% faster", {"x_reload": 0.82}],
+			["Fire Control", "Reloads 20% faster", {"x_reload": 0.8}],
+			["Missile Cruiser", "Fires 2 missiles that follow ships", {"shots": 1.0, "home": 1.0}],
+			["Rocket Deck", "Reloads 40% faster", {"x_reload": 0.6}],
+			["Flagship", "Fires 5 missiles at once", {"shots": 3.0}]],
+		["Stealth",
+			["Big Engines", "Sails 40% faster", {"x_speed": 1.4}],
+			["Steel Hull", "60% tougher", {"x_hp": 1.6}],
+			["Stealth Plating", "Hits miss it 30% of the time", {"dodge": 0.3, "x_damage": 1.3}],
+			["Submarine", "Hits miss it 60% of the time", {"dodge": 0.3, "x_damage": 1.7}],
+			["Ghost Ship", "Hits miss it 80%, triple damage", {"dodge": 0.2, "x_damage": 3.0, "x_mend": 3.0}]],
+	],
 	Balance.Kind.SHIELD: [
 		["Strength",
 			["Thick Field", "Absorbs 50% more", {"x_strength": 1.5}],
@@ -228,12 +253,12 @@ const PATHS := {
 			["Eco Field", "Costs half the energy", {"x_energy": 0.5}],
 			["Rapid Recharge", "Ready 45% sooner, absorbs 50% more", {"x_cooldown": 0.55, "x_strength": 1.5}],
 			["Eternal Field", "Up 14 s longer, absorbs triple", {"time": 14.0, "x_strength": 3.0}]],
-		["Tactics",
-			["Radar", "Raises itself when shots come in", {"auto": 1.0}],
-			["Wide Dome", "Dome is 25% wider", {"x_range": 1.25}],
-			["Mirror Field", "Sends back 20% of shots", {"reflect": 0.2, "x_strength": 1.5}],
-			["Great Dome", "Dome is 30% wider, absorbs double", {"x_range": 1.3, "x_strength": 2.0}],
-			["Dark Mirror", "Sends back 50% more shots", {"reflect": 0.5, "x_strength": 2.0}]],
+		["Radius",
+			["Wide Dome", "Radius 15% bigger", {"x_range": 1.15}],
+			["Radar", "Radius 10% bigger, raises itself", {"x_range": 1.1, "auto": 1.0}],
+			["Great Dome", "Radius 25% bigger, absorbs 50% more", {"x_range": 1.25, "x_strength": 1.5}],
+			["Mirror Dome", "Absorbs double, sends back 25% of shots", {"reflect": 0.25, "x_strength": 2.0}],
+			["Sky Fortress", "Radius 10% bigger, sends back 70%", {"x_range": 1.1, "reflect": 0.45, "x_strength": 2.0}]],
 	],
 	Balance.Kind.WORKSHOP: [
 		["Skill",

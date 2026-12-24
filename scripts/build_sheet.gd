@@ -6,7 +6,7 @@ signal chosen(kind: int)
 signal closed
 
 const ORDER := [Balance.Kind.HOUSE, Balance.Kind.MINE, Balance.Kind.SOLAR, Balance.Kind.WIND, Balance.Kind.CANNON,
-	Balance.Kind.LASER, Balance.Kind.SHIELD, Balance.Kind.WORKSHOP, Balance.Kind.BASE, Balance.Kind.LAB, Balance.Kind.REACTOR]
+	Balance.Kind.LASER, Balance.Kind.SHIP, Balance.Kind.SHIELD, Balance.Kind.WORKSHOP, Balance.Kind.BASE, Balance.Kind.LAB, Balance.Kind.REACTOR]
 
 var _cards := {}
 var _info: Label
@@ -94,43 +94,9 @@ func refresh(planet: Planet) -> void:
 	_place.text = "CHOOSE A SPOT" if problem == "" else problem
 
 
-## Takes one picture of the real 3D model to use on its button.
+## A picture of the real 3D model for its button.
 func _photo(kind: int) -> ViewportTexture:
-	var studio := SubViewport.new()
-	studio.size = Vector2i(224, 176)
-	studio.own_world_3d = true
-	studio.transparent_bg = true
-	studio.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var studio := Photo.new()
 	add_child(studio)
-	var model := MeshInstance3D.new()
-	var tiers := [0, 0, 0]
-	model.mesh = Models.building(kind, tiers, 0)
-	studio.add_child(model)
-	var part := MeshInstance3D.new()
-	if Balance.is_weapon(kind):
-		part.mesh = Models.turret(kind, tiers, 0)
-		part.rotation.y = deg_to_rad(-70)
-		model.add_child(part)
-	elif kind == Balance.Kind.WIND:
-		part.mesh = Models.rotor(tiers, 0)
-		part.position = Vector3(0, Models.wind_height(tiers) + 0.03, 0.08)
-		part.rotation.z = 0.4
-		model.add_child(part)
-	model.rotation.y = deg_to_rad(28)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-38, 40, 0)
-	sun.light_energy = 1.7
-	studio.add_child(sun)
-	var cam := Camera3D.new()
-	cam.fov = 26
-	studio.add_child(cam)
-	var tall := 0.42 if kind == Balance.Kind.WIND else 0.22
-	cam.position = Vector3(0, 1.45, 2.5) * (1.12 if kind == Balance.Kind.WIND else 1.0)
-	cam.basis = Basis.looking_at(Vector3(0, tall, 0) - cam.position)
-	var env := Environment.new()
-	env.background_mode = Environment.BG_CLEAR_COLOR
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.75, 0.83, 1.0)
-	env.ambient_light_energy = 0.7
-	cam.environment = env
+	studio.shoot(kind as Balance.Kind, [0, 0, 0])
 	return studio.get_texture()

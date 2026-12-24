@@ -6,7 +6,7 @@ extends RefCounted
 const MIX := {
 	Balance.Kind.HOUSE: 6.0, Balance.Kind.MINE: 5.0, Balance.Kind.SOLAR: 4.5, Balance.Kind.CANNON: 6.0,
 	Balance.Kind.LASER: 4.0, Balance.Kind.BASE: 2.6, Balance.Kind.LAB: 2.2, Balance.Kind.SHIELD: 3.0,
-	Balance.Kind.WORKSHOP: 1.4, Balance.Kind.WIND: 2.5, Balance.Kind.REACTOR: 1.3,
+	Balance.Kind.WORKSHOP: 1.4, Balance.Kind.WIND: 2.5, Balance.Kind.REACTOR: 1.3, Balance.Kind.SHIP: 1.8,
 }
 
 var planet: Planet
@@ -64,9 +64,10 @@ func _pick_target(war: War) -> void:
 	planet.target = others.pick_random()
 	if randf() < focus and war.planets[0] in others:
 		planet.target = war.planets[0]
-	planet.aim = Vector3.ZERO
+	planet.aim_for(Vector3.ZERO)
 	if randf() < 0.5 and not planet.target.buildings.is_empty():
-		planet.aim = planet.target.buildings.pick_random().dir
+		var b: Building = planet.target.buildings.pick_random()
+		planet.aim_for(b.dir, b)
 
 
 ## Buys one thing. Returns false when it has to save up first.
@@ -82,7 +83,11 @@ func _spend() -> bool:
 	if _saving.has("kind"):
 		var free := planet.free_slots()
 		var kind: Balance.Kind = _saving.kind
-		done = not free.is_empty() and planet.start_building(kind, _slot_for(kind, free))
+		if kind == Balance.Kind.SHIP:
+			var sea := planet.terrain.harbours()
+			done = not sea.is_empty() and planet.launch_ship(sea.pick_random())
+		else:
+			done = not free.is_empty() and planet.start_building(kind, _slot_for(kind, free))
 		if not done and planet.build_problem(kind) != "Not enough ore yet":
 			_saving = {}
 	else:
@@ -97,7 +102,7 @@ func _spend() -> bool:
 
 func _next_wish() -> Dictionary:
 	var kind := next_kind()
-	var can_build := not planet.free_slots().is_empty()
+	var can_build := kind == Balance.Kind.SHIP or not planet.free_slots().is_empty()
 	var wishes: Array[Dictionary] = []
 	for b in planet.buildings:
 		for path in 3:
@@ -132,8 +137,11 @@ func next_kind() -> Balance.Kind:
 	var lowest := INF
 	for kind: Balance.Kind in [Balance.Kind.MINE, Balance.Kind.SOLAR, Balance.Kind.CANNON, Balance.Kind.HOUSE,
 			Balance.Kind.LAB, Balance.Kind.LASER, Balance.Kind.SHIELD, Balance.Kind.BASE, Balance.Kind.WORKSHOP,
-			Balance.Kind.WIND, Balance.Kind.REACTOR]:
-		var share: float = (planet.count(kind, false) + 0.5) / MIX[kind]
+			Balance.Kind.WIND, Balance.Kind.REACTOR, Balance.Kind.SHIP]:
+		if kind == Balance.Kind.SHIP and (planet.terrain.harbours().is_empty()
+				or planet.count(kind, false) >= planet.fleet_limit()):
+			continue
+		var share: float = (planet.count(kind, false) + 0.5) / (MIX[kind] * planet.palette.likes.get(kind, 1.0))
 		if share < lowest:
 			lowest = share
 			best = kind

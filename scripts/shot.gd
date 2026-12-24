@@ -8,6 +8,8 @@ var target_dir: Vector3
 ## damage, crater, pierce, raze, drain, flight, beam
 var info: Dictionary
 var reflected := false
+## A guided missile follows this ship.
+var chase: Building
 
 var _start: Vector3
 var _start_up: Vector3
@@ -69,6 +71,8 @@ func tick(delta: float) -> bool:
 	_time += delta / _duration
 	if _time >= 1.0:
 		return true
+	if is_instance_valid(chase) and not chase.ruined:
+		target_dir = target_dir.slerp(chase.dir, minf(1.0, delta * 1.6)).normalized()
 	if PlanetTerrain.blind:
 		return false
 	# Follow the target spot, so a turning planet is still hit in the right place.
@@ -98,13 +102,17 @@ func to_save() -> Dictionary:
 	var plain := info.duplicate()
 	plain.erase("rock")
 	return {"source": source.index, "target": target.index, "landing": to_list(target_dir), "start": to_list(_start),
-		"up": to_list(_start_up), "info": plain, "time": _time, "duration": _duration, "reflected": reflected}
+		"up": to_list(_start_up), "info": plain, "time": _time, "duration": _duration, "reflected": reflected,
+		"chase": target.buildings.find(chase) if is_instance_valid(chase) else -1}
 
 
 func from_save(d: Dictionary) -> void:
 	_time = d.time
 	_duration = d.duration
 	reflected = d.reflected
+	var i := int(d.get("chase", -1))
+	if i >= 0 and i < target.buildings.size():
+		chase = target.buildings[i]
 
 
 static func to_list(v: Vector3) -> Array:

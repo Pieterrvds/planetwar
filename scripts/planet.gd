@@ -18,6 +18,8 @@ const CAPS := {"ore_share": 4.0, "reload_cut": 0.6, "shot_saving": 0.7, "shield_
 
 var index := 0
 var reality := 0
+## Scales healing that comes with the planet itself to the length of the match.
+var vigour := 1.0
 var palette: Dictionary
 var world_seed := 0
 var terrain: PlanetTerrain
@@ -46,6 +48,8 @@ var project_left := 0.0
 ## What this planet fires at.
 var target: Planet
 var aim := Vector3.ZERO  # zero means anywhere
+## An enemy ship to follow with the aim.
+var prey: Building
 var auto_fire := true
 
 var _slot_used: Array[Building] = []
@@ -56,9 +60,9 @@ var _lazy := 0.0
 var _lazy_steps := 0
 
 
-func setup(new_index: int, new_seed: int) -> void:
+func setup(new_index: int, new_seed: int, new_reality := -1) -> void:
 	index = new_index
-	reality = new_index
+	reality = new_reality if new_reality >= 0 else new_index
 	world_seed = new_seed
 	palette = Reality.ALL[reality]
 	terrain = PlanetTerrain.new()
@@ -107,6 +111,10 @@ func tick(delta: float) -> void:
 		b.tick(delta)
 		if not b.is_built() and not b.ruined:
 			_build_site(b, delta)
+		elif b.is_ship() and not b.ruined:
+			b.sail(delta, self)
+			if b.health < 1.0:
+				b.heal(float(b.stats.mend) * delta)
 	if population < people_capacity():
 		population = minf(population + delta * 0.8, people_capacity())
 	elif population > people_capacity():
@@ -147,7 +155,7 @@ func set_detail(on: bool) -> void:
 ## Adds up what all buildings do. Call after anything changes.
 func recount() -> void:
 	for key: String in SHARED:
-		totals[key] = 0.0
+		totals[key] = float(palette.gift.get(key, 0.0)) * (vigour if key == "repair" else 1.0)
 	for b in buildings:
 		if b.is_active():
 			for key: String in b.stats:
@@ -182,7 +190,7 @@ func soldiers() -> int:
 
 
 func soldiers_used() -> int:
-	return (count(Balance.Kind.CANNON, false) + count(Balance.Kind.LASER, false)) * Balance.CREW
+	return buildings.filter(func(b: Building) -> bool: return Balance.is_weapon(b.kind)).size() * Balance.CREW
 
 
 func ore_rate() -> float:
@@ -201,13 +209,33 @@ func building_cost(kind: Balance.Kind) -> int:
 
 ## Why a building cannot be placed now, or "".
 func build_problem(kind: Balance.Kind) -> String:
-	if free_slots().is_empty():
+	if kind == Balance.Kind.SHIP:
+		if terrain.harbours().is_empty():
+			return "There is no open sea here"
+		if count(kind, false) >= fleet_limit():
+			return "Your fleet is full" if tech.weapons >= Upgrades.TIERS else "Research Weapons for a bigger fleet"
+	elif free_slots().is_empty():
 		return "Your planet is full"
 	if Balance.is_weapon(kind) and soldiers_used() + Balance.CREW > soldiers():
 		return "Not enough soldiers. Build a Military Base"
 	if ore < building_cost(kind):
 		return "Not enough ore yet"
 	return ""
+
+
+## Research in weapons lets you command more ships.
+func fleet_limit() -> int:
+	return int(tech.weapons) + int(palette.fleet)
+
+
+## Puts a new ship on the water. Fails when that spot is not at sea.
+func launch_ship(where: Vector3) -> bool:
+	var spot := terrain.water_near(where)
+	if hp <= 0.0 or spot == Vector3.ZERO or build_problem(Balance.Kind.SHIP) != "":
+		return false
+	ore -= building_cost(Balance.Kind.SHIP)
+	_add_building(Balance.Kind.SHIP, -1, spot)
+	return true
 
 
 func free_slots() -> Array[int]:
@@ -219,7 +247,7 @@ func free_slots() -> Array[int]:
 
 
 func start_building(kind: Balance.Kind, slot: int) -> bool:
-	if hp <= 0.0 or build_problem(kind) != "" or _slot_used[slot] != null:
+	if hp <= 0.0 or kind == Balance.Kind.SHIP or build_problem(kind) != "" or _slot_used[slot] != null:
 		return false
 	ore -= building_cost(kind)
 	_add_building(kind, slot)
@@ -282,19 +310,24 @@ func rebuild(b: Building) -> bool:
 	return true
 
 
-func _add_building(kind: Balance.Kind, slot: int) -> Building:
+func _add_building(kind: Balance.Kind, slot: int, at := Vector3.ZERO) -> Building:
 	var b := Building.new()
-	var dir := terrain.slots[slot]
+	var dir := terrain.slots[slot] if slot >= 0 else at
 	add_child(b)
 	b.basis = upright(dir)
 	b.setup(kind, slot, dir, reality)
-	b.position = dir * terrain.surface_radius(dir)
+	b.position = dir * (terrain.surface_radius(dir) if slot >= 0 else Balance.PLANET_RADIUS)
 	buildings.append(b)
-	_slot_used[slot] = b
+	if slot >= 0:
+		_slot_used[slot] = b
 	return b
 
 
 func _build_site(site: Building, delta: float) -> void:
+	if site.is_ship():
+		# Ships are put together at sea by their own crew.
+		_work_on(site, delta * 1.5)
+		return
 	var assigned := 0
 	var working := 0
 	for p in people:
@@ -309,11 +342,15 @@ func _build_site(site: Building, delta: float) -> void:
 		helper.site = site
 		assigned += 1
 	if working > 0:
-		site.work(working * delta * (1.0 + totals.build_speed))
-		if site.is_built():
-			_release(site)
-			recount()
-			building_done.emit(site)
+		_work_on(site, working * delta)
+
+
+func _work_on(site: Building, amount: float) -> void:
+	site.work(amount * (1.0 + totals.build_speed))
+	if site.is_built():
+		_release(site)
+		recount()
+		building_done.emit(site)
 
 
 func _nearest_idle(dir: Vector3) -> Person:
@@ -338,7 +375,8 @@ func _release(site: Building) -> void:
 func _remove_building(b: Building) -> void:
 	_release(b)
 	buildings.erase(b)
-	_slot_used[b.slot] = null
+	if b.slot >= 0:
+		_slot_used[b.slot] = null
 	b.queue_free()
 	recount()
 
@@ -350,7 +388,7 @@ func next_repair(who: Handyman, any: bool) -> Building:
 	var best: Building = null
 	var best_score := 0.0
 	for b in buildings:
-		if b.ruined or not b.is_built() or b.health >= (1.0 if b.wanted else 0.98) or (not any and not b.wanted):
+		if b.is_ship() or b.ruined or not b.is_built() or b.health >= (1.0 if b.wanted else 0.98) or (not any and not b.wanted):
 			continue
 		var taken := handymen.any(func(h: Handyman) -> bool: return h != who and h.site == b)
 		if taken:
@@ -363,7 +401,7 @@ func next_repair(who: Handyman, any: bool) -> Building:
 
 
 func request_repair(b: Building) -> bool:
-	if handymen.is_empty() or b.ruined or b.health >= 1.0:
+	if b.is_ship() or handymen.is_empty() or b.ruined or b.health >= 1.0:
 		return false
 	b.wanted = true
 	return true
@@ -443,6 +481,22 @@ func aim_marker_visible(where: Vector3) -> bool:
 	return in_play() and where != Vector3.ZERO
 
 
+## Aims at a spot on the target. A ship sails on, so the aim follows it.
+func aim_for(where: Vector3, building: Building = null) -> void:
+	aim = where
+	prey = building if building != null and building.is_ship() else null
+
+
+func follow_prey() -> void:
+	if prey == null:
+		return
+	if is_instance_valid(prey) and target != null and prey in target.buildings and not prey.ruined:
+		aim = prey.dir
+	else:
+		prey = null
+		aim = Vector3.ZERO
+
+
 func aim_weapons(world_target: Vector3) -> void:
 	var local := to_local(world_target)
 	for b in buildings:
@@ -510,7 +564,8 @@ func take_hit(dir: Vector3, shot: Dictionary) -> String:
 		_scar(dir, crater)
 	for b in buildings.duplicate():
 		if b.dir.angle_to(dir) < 0.075 + crater * 0.7:
-			_hurt(b, damage * shot.raze * Balance.BUILDING_DAMAGE)
+			if not b.is_ship() or randf() >= float(b.stats.dodge):
+				_hurt(b, damage * shot.raze * Balance.BUILDING_DAMAGE)
 	for p in people:
 		if p.dir.angle_to(dir) < 0.7:
 			p.panic()
@@ -540,7 +595,7 @@ func _scar(dir: Vector3, size: float) -> void:
 			break
 	terrain.add_crater(dir, size)
 	for b in buildings:
-		if b.dir.angle_to(dir) < 0.3:
+		if not b.is_ship() and b.dir.angle_to(dir) < 0.3:
 			b.position = b.dir * terrain.surface_radius(b.dir)
 	_fell_trees(dir, size)
 
@@ -677,7 +732,7 @@ static func upright(dir: Vector3) -> Basis:
 func to_save() -> Dictionary:
 	var c := terrain.craters.map(func(a: Array) -> Array: return [a[0].x, a[0].y, a[0].z, a[1]])
 	var q := basis.get_rotation_quaternion()
-	return {"seed": world_seed, "arrived": arrived, "hp": hp, "max_hp": max_hp, "ore": ore, "energy": energy, "population": population,
+	return {"seed": world_seed, "reality": reality, "prey": target.buildings.find(prey) if target and is_instance_valid(prey) else -1, "arrived": arrived, "hp": hp, "max_hp": max_hp, "ore": ore, "energy": energy, "population": population,
 		"income": income, "price": price, "tech": tech, "project": project, "project_left": project_left,
 		"target": target.index if target else -1, "aim": [aim.x, aim.y, aim.z], "auto_fire": auto_fire,
 		"craters": c, "turn": [q.x, q.y, q.z, q.w],
@@ -706,7 +761,10 @@ func from_save(d: Dictionary) -> void:
 		_fell_trees(craters[-1][0], craters[-1][1])
 	terrain.set_craters(craters)
 	for s: Dictionary in d.buildings:
-		_add_building(int(s.kind) as Balance.Kind, int(s.slot)).from_save(s)
+		var at := Vector3.ZERO
+		if s.has("at"):
+			at = Vector3(s.at[0], s.at[1], s.at[2]).normalized()
+		_add_building(int(s.kind) as Balance.Kind, int(s.slot), at).from_save(s)
 	recount()
 	population = d.population
 	_match_people()

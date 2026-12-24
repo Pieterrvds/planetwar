@@ -98,7 +98,9 @@ func _reload(next: Dictionary) -> void:
 func _begin() -> void:
 	var saved := SaveGame.read() if task.has("continue") else {}
 	if saved.is_empty():
-		war.start(task.get("length", 1), task.get("difficulty", 1), fixed_seed if fixed_seed >= 0 else randi() % 100000)
+		var enemies := Reality.draw_enemies(SaveGame.setting("last_enemies", []))
+		SaveGame.store_setting("last_enemies", enemies)
+		war.start(task.get("length", 1), task.get("difficulty", 1), fixed_seed if fixed_seed >= 0 else randi() % 100000, enemies)
 	else:
 		war.from_save(saved)
 		hud.lotte.told = saved.get("told", {})
@@ -285,9 +287,9 @@ func show_map() -> void:
 	camera.map_zoom = 1.0
 
 
-func aim_at(p: Planet, dir: Vector3) -> void:
+func aim_at(p: Planet, dir: Vector3, building: Building = null) -> void:
 	war.player().target = p
-	war.player().aim = dir
+	war.player().aim_for(dir, building)
 	Sound.play("place")
 	Sound.buzz(25)
 
@@ -299,7 +301,8 @@ func choose_building(kind: int) -> void:
 		_refuse(problem)
 		return
 	placing = kind
-	hud.say("Tap a ring to place your %s" % Balance.BUILDINGS[kind].name, Ui.GOLD, 5.0)
+	hud.say("Tap the water to launch your Warship" if kind == Balance.Kind.SHIP
+		else "Tap a ring to place your %s" % Balance.BUILDINGS[kind].name, Ui.GOLD, 5.0)
 
 
 func place_at(slot: int) -> void:
@@ -310,6 +313,17 @@ func place_at(slot: int) -> void:
 	else:
 		_refuse(war.player().build_problem(placing))
 	placing = -1
+
+
+func launch_at(dir: Vector3) -> void:
+	if war.player().launch_ship(dir):
+		Sound.play("splash")
+		Sound.buzz(30)
+		hud.say("Your Warship is being built at sea")
+		placing = -1
+	else:
+		var problem := war.player().build_problem(Balance.Kind.SHIP)
+		_refuse("Tap open water, a bit away from the coast" if problem == "" else problem)
 
 
 func select(b: Building) -> void:
@@ -333,7 +347,7 @@ func raise_shields() -> void:
 
 func fire_all() -> void:
 	var p := war.player()
-	if p.count(Balance.Kind.CANNON) + p.count(Balance.Kind.LASER) == 0:
+	if p.soldiers_used() == 0:
 		_refuse("Build a Cannon or a Laser first")
 	elif p.target == null:
 		_refuse("There is nobody to fire at yet")
@@ -407,8 +421,8 @@ func _volume_for(p: Planet) -> float:
 	return -9.0 if p == war.player() else -16.0
 
 
-func _on_shot_fired(from: Planet, beam: bool) -> void:
-	Sound.play("laser" if beam else "cannon", _volume_for(from) - 4.0)
+func _on_shot_fired(from: Planet, weapon: Building) -> void:
+	Sound.play("laser" if weapon.kind == Balance.Kind.LASER else "cannon", _volume_for(from) - 4.0)
 
 
 func _on_struck(at: Vector3, size: float, p: Planet) -> void:
@@ -578,7 +592,12 @@ func _tap(at: Vector2) -> void:
 			visit(p)
 		return
 	var me := war.player()
-	if camera.focus == me and placing >= 0:
+	if camera.focus == me and placing == Balance.Kind.SHIP:
+		var water := ground_at(me, at)
+		if water != Vector3.ZERO:
+			launch_at(water)
+			return
+	elif camera.focus == me and placing >= 0:
 		var slot := slot_at(at)
 		if slot >= 0:
 			place_at(slot)
@@ -589,7 +608,7 @@ func _tap(at: Vector2) -> void:
 			placing = -1
 			select(here)
 		else:
-			aim_at(camera.focus, here.dir)
+			aim_at(camera.focus, here.dir, here)
 		return
 	var ground := ground_at(camera.focus, at)
 	if ground != Vector3.ZERO:
@@ -715,7 +734,7 @@ func _add_markers() -> void:
 func _update_markers() -> void:
 	if _markers.is_empty():
 		return
-	var free := war.player().free_slots() if placing >= 0 else ([] as Array[int])
+	var free := war.player().free_slots() if placing >= 0 and placing != Balance.Kind.SHIP else ([] as Array[int])
 	var pulse := 1.0 + 0.1 * sin(_clock * 6.0)
 	for i in _markers.size():
 		var m := _markers[i]

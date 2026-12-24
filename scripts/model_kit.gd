@@ -134,6 +134,38 @@ func ball(center: Vector3, radius: float, color: Color, squash := 1.0, part := 1
 	return self
 
 
+## A flat ring, like a tyre or a halo.
+func ring(center: Vector3, radius: float, wide: float, tall: float, color: Color, xf := Transform3D.IDENTITY, sides := 18) -> ModelKit:
+	for i in sides:
+		var a := TAU * i / sides
+		var b := TAU * (i + 1) / sides
+		var da := Vector3(cos(a), 0, sin(a))
+		var db := Vector3(cos(b), 0, sin(b))
+		var up := Vector3.UP * tall * 0.5
+		var mid := xf * (center + (da + db) * 0.5 * radius)
+		var o := radius + wide * 0.5
+		var n := radius - wide * 0.5
+		quad(xf * (center + da * o - up), xf * (center + db * o - up), xf * (center + db * o + up), xf * (center + da * o + up), color, mid)
+		quad(xf * (center + da * n - up), xf * (center + db * n - up), xf * (center + db * n + up), xf * (center + da * n + up), color, mid)
+		quad(xf * (center + da * o + up), xf * (center + db * o + up), xf * (center + db * n + up), xf * (center + da * n + up), color, mid)
+		quad(xf * (center + da * o - up), xf * (center + db * o - up), xf * (center + db * n - up), xf * (center + da * n - up), color, mid)
+	return self
+
+
+## A beam between two points.
+func bar(a: Vector3, b: Vector3, wide: float, color: Color) -> ModelKit:
+	var y := (b - a).normalized()
+	var x := y.cross(Vector3.BACK if absf(y.z) < 0.9 else Vector3.RIGHT).normalized()
+	var length := a.distance_to(b)
+	return box(Vector3(0, length * 0.5, 0), Vector3(wide, length, wide), color, Transform3D(Basis(x, y, x.cross(y)), a))
+
+
+## A crystal: two cones on top of each other.
+func gem(at: Vector3, radius: float, height: float, color: Color, xf := Transform3D.IDENTITY) -> ModelKit:
+	prism(at, radius * 0.55, radius, height * 0.35, 6, color, xf)
+	return prism(at + Vector3.UP * height * 0.35, radius, 0.0, height * 0.65, 6, color.lightened(0.2), xf)
+
+
 func rock(radius: float, color: Color, rng: RandomNumberGenerator) -> ModelKit:
 	var points := {}
 	const RINGS := 6

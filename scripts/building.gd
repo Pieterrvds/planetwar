@@ -22,12 +22,18 @@ var field := 0.0  # strength left in a raised dome
 var field_time := 0.0
 var cooldown := 0.0
 
+## Where a ship is going. Always along the water.
+var heading := Vector3.ZERO
+
+var _course := 0.0
+var _steer_wait := 0.0
 var _reality: int
 var _body := Node3D.new()
 var _base := MeshInstance3D.new()
 var _turret: MeshInstance3D
 var _dome: MeshInstance3D
 var _rotor: MeshInstance3D
+var _gun := Vector3.ZERO
 var _dome_hit := 0.0
 var _recoil := 0.0
 var _smoke: CPUParticles3D
@@ -38,15 +44,11 @@ func setup(new_kind: Balance.Kind, new_slot: int, new_dir: Vector3, reality: int
 	slot = new_slot
 	dir = new_dir
 	_reality = reality
-	scale = Vector3.ONE * SIZE
 	add_child(_body)
 	_body.add_child(_base)
 	if Balance.is_weapon(kind):
 		_turret = MeshInstance3D.new()
 		_body.add_child(_turret)
-	elif kind == Balance.Kind.WIND:
-		_rotor = MeshInstance3D.new()
-		_body.add_child(_rotor)
 	_refresh_stats()
 	_show_progress()
 
@@ -70,11 +72,21 @@ func dome_up() -> bool:
 
 
 func dome_angle() -> float:
-	return Balance.DOME * float(stats.range)
+	return minf(Balance.DOME_LIMIT, Balance.DOME * float(stats.range))
 
 
 func max_hp() -> float:
 	return float(Balance.BUILDINGS[kind].hp) * float(stats.hp) * toughness * (1.0 + 0.35 * best_tier())
+
+
+## Upgraded buildings are bigger.
+func _size() -> float:
+	return SIZE * (1.0 + 0.055 * best_tier())
+
+
+## The path that went furthest decides what the building looks like.
+func main_path() -> int:
+	return tiers.find(best_tier())
 
 
 func best_tier() -> int:
@@ -131,7 +143,7 @@ func fired(reload_time: float) -> void:
 
 
 func raise_dome() -> void:
-	field = stats.strength
+	field = float(stats.strength) * float(Reality.ALL[_reality].domes)
 	field_time = stats.time
 	cooldown = stats.time + stats.cooldown
 
@@ -150,16 +162,64 @@ func tick(delta: float) -> void:
 	field_time = maxf(0.0, field_time - delta)
 
 
+# --- Sailing ---
+
+func is_ship() -> bool:
+	return kind == Balance.Kind.SHIP
+
+
+## Keeps to the water and away from other ships.
+func sail(delta: float, planet: Planet) -> void:
+	if heading == Vector3.ZERO:
+		heading = dir.cross(Vector3.RIGHT if absf(dir.x) < 0.9 else Vector3.UP).rotated(dir, randf() * TAU)
+	_steer_wait -= delta
+	if _steer_wait <= 0.0:
+		_steer_wait = randf_range(0.3, 0.7)
+		_course = _pick_course(planet)
+	var turn := clampf(_course, -Balance.SHIP_TURN * delta, Balance.SHIP_TURN * delta)
+	_course -= turn
+	heading = (heading - dir * heading.dot(dir)).normalized().rotated(dir, turn)
+	var next := (dir + heading * Balance.SHIP_SPEED * float(stats.speed) * delta).normalized()
+	if planet.terrain.is_sea((next + heading * 0.05).normalized()):
+		dir = next
+	_float_on(planet)
+
+
+func _pick_course(planet: Planet) -> float:
+	var wander := randf_range(-0.25, 0.25)
+	for turn: float in [wander, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3]:
+		var way := heading.rotated(dir, turn)
+		var free := true
+		for ahead: float in [0.07, 0.14, 0.22]:
+			var spot := (dir + way * ahead).normalized()
+			if not planet.terrain.is_sea(spot) or planet.buildings.any(func(b: Building) -> bool:
+					return b != self and b.is_ship() and b.dir.angle_to(spot) < 0.13):
+				free = false
+				break
+		if free:
+			return turn
+	return PI
+
+
+func _float_on(planet: Planet) -> void:
+	position = dir * Balance.PLANET_RADIUS
+	if not PlanetTerrain.blind and planet.visible:
+		basis = Basis(dir.cross(-heading), dir, -heading).orthonormalized().scaled(Vector3.ONE * _size())
+
+
 # --- Looks ---
 
 func _process(delta: float) -> void:
 	if _recoil > 0.0:
 		_recoil = maxf(0.0, _recoil - delta * 4.0)
-		_turret.position = _turret.basis.z * 0.06 * _recoil
+		_turret.position = _gun + _turret.basis.z * 0.06 * _recoil
 	if kind == Balance.Kind.SHIELD:
 		_show_dome(delta)
-	if _rotor and is_active():
-		_rotor.rotate_z(delta * 2.4)
+	if _rotor and _rotor.visible and is_active():
+		if kind == Balance.Kind.WIND:
+			_rotor.rotate_z(delta * 2.4)
+		elif not is_ship():
+			_rotor.rotate_y(delta * 0.8)
 
 
 ## Turns the barrel towards a point given in the planet's own space.
@@ -173,23 +233,36 @@ func aim_at(local_target: Vector3) -> void:
 
 func _refresh_stats() -> void:
 	stats = Upgrades.stats(kind, tiers)
+	basis = basis.orthonormalized().scaled(Vector3.ONE * _size())
 	_refresh_look()
 
 
 func _refresh_look() -> void:
 	if PlanetTerrain.blind:
 		return
-	_base.mesh = Models.building(kind, tiers, _reality)
+	_base.mesh = BuildingModels.base(kind, tiers, _reality)
 	_base.material_override = ModelKit.ruin_material() if ruined else null
 	if _turret:
-		_turret.mesh = Models.turret(kind, tiers, _reality)
+		_turret.mesh = WeaponModels.turret(kind, tiers, _reality)
+		_gun = WeaponModels.gun_spot(tiers) if is_ship() else Vector3.ZERO
+		_turret.position = _gun
 		_turret.material_override = _base.material_override
+	var spinner := WeaponModels.wake(tiers) if is_ship() else BuildingModels.spinner(kind, tiers, _reality)
+	if spinner and _rotor == null:
+		_rotor = MeshInstance3D.new()
+		_body.add_child(_rotor)
 	if _rotor:
-		_rotor.mesh = Models.rotor(tiers, _reality)
-		_rotor.position = Vector3(0, Models.wind_height(tiers) + 0.03, 0.08)
+		_rotor.mesh = spinner
+		_rotor.position = Vector3.ZERO if is_ship() else BuildingModels.spinner_spot(kind, tiers)
 		_rotor.material_override = _base.material_override
-	_body.rotation = Vector3(0.12, 0.0, 0.1) if ruined else Vector3.ZERO
-	_body.scale = Vector3(1.0, 0.6, 1.0) if ruined else Vector3.ONE
+		_rotor.visible = kind == Balance.Kind.WIND or not ruined
+	if is_ship():
+		# A lost ship lies half under water with its bow up.
+		_body.rotation = Vector3(0.42, 0.0, 0.3) if ruined else Vector3.ZERO
+		_body.position.y = -0.1 if ruined else 0.0
+	else:
+		_body.rotation = Vector3(0.12, 0.0, 0.1) if ruined else Vector3.ZERO
+		_body.scale = Vector3(1.0, 0.6, 1.0) if ruined else Vector3.ONE
 	if ruined and _smoke == null:
 		_smoke = Effects.smoke()
 		add_child(_smoke)
@@ -235,7 +308,7 @@ func _show_dome(delta: float) -> void:
 		_dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_dome.scale = Vector3.ONE * 0.01
 		add_child(_dome)
-	var full := 2.0 * sin(dome_angle() * 0.5) * Balance.PLANET_RADIUS / SIZE
+	var full := 2.0 * sin(dome_angle() * 0.5) * Balance.PLANET_RADIUS / _size()
 	var size := lerpf(_dome.scale.x, full if up else 0.0, minf(1.0, delta * 7.0))
 	_dome.visible = size > 0.05
 	_dome.scale = Vector3.ONE * maxf(size, 0.01)
@@ -246,13 +319,15 @@ func _show_dome(delta: float) -> void:
 # --- Saving ---
 
 func to_save() -> Dictionary:
-	return {"kind": kind, "slot": slot, "tiers": tiers, "progress": progress, "health": health, "ruined": ruined,
+	return {"at": [dir.x, dir.y, dir.z], "heading": [heading.x, heading.y, heading.z], "kind": kind, "slot": slot, "tiers": tiers, "progress": progress, "health": health, "ruined": ruined,
 		"wanted": wanted, "reload": reload, "field": field, "field_time": field_time, "cooldown": cooldown}
 
 
 func from_save(d: Dictionary) -> void:
 	tiers = d.tiers.map(func(t: float) -> int: return int(t))
 	progress = d.progress
+	if d.has("heading"):
+		heading = Vector3(d.heading[0], d.heading[1], d.heading[2])
 	health = d.health
 	ruined = d.ruined
 	wanted = d.wanted

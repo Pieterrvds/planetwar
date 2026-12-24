@@ -2,7 +2,7 @@ class_name Balance
 extends RefCounted
 ## The numbers that decide how the game plays. Upgrades live in upgrades.gd.
 
-enum Kind { HOUSE, LAB, BASE, MINE, SOLAR, CANNON, LASER, SHIELD, WORKSHOP, WIND, REACTOR }
+enum Kind { HOUSE, LAB, BASE, MINE, SOLAR, CANNON, LASER, SHIELD, WORKSHOP, WIND, REACTOR, SHIP }
 
 ## cost = ore for the first one, time = seconds of work for a single builder,
 ## field = which research unlocks its higher tiers.
@@ -29,6 +29,8 @@ const BUILDINGS := {
 		"info": "Cheap energy. Helps with weather and work."},
 	Kind.REACTOR: {"name": "Reactor", "cost": 240, "time": 20.0, "hp": 150.0, "field": "energy",
 		"info": "A lot of energy, but it explodes when it is destroyed."},
+	Kind.SHIP: {"name": "Warship", "cost": 130, "time": 16.0, "hp": 130.0, "field": "weapons",
+		"info": "Sails the oceans and fires. Always on the move, so it is hard to hit. Needs 2 soldiers."},
 }
 ## Every extra building of the same kind costs this much more.
 const COST_GROWTH := 0.16
@@ -73,7 +75,8 @@ const CREW := 2
 const FIELDS := {"weapons": "Weapons", "energy": "Energy", "construction": "Construction"}
 const RESEARCH := {3: 100.0, 4: 420.0, 5: 1300.0}
 
-const FLIGHT_TIME := Vector2(5.0, 1.6)  # far away, close by
+## Seconds a rocket is on its way: far away, close by. Lasers take a fraction of it.
+const FLIGHT_TIME := Vector2(13.0, 5.5)
 ## Damage and precision grow as the planets close in.
 const RANGE_DAMAGE := Vector2(0.6, 1.6)
 ## Buildings suffer more than the planet itself.
@@ -81,6 +84,11 @@ const BUILDING_DAMAGE := 1.8
 const RANGE_ACCURACY := Vector2(0.8, 1.4)
 ## Size of a Shield Dome, as an angle on the planet.
 const DOME := 0.55
+## However many upgrades, one dome never covers more than about a fifth of the planet.
+const DOME_LIMIT := 0.95
+## How far a Warship sails per second, as an angle on the planet, and how quickly it turns.
+const SHIP_SPEED := 0.03
+const SHIP_TURN := 0.9
 ## A destroyed reactor damages everything within this angle.
 const MELTDOWN := 0.5
 const MELTDOWN_DAMAGE := 90.0
@@ -109,7 +117,7 @@ static func phase(closeness: float) -> int:
 
 
 static func is_weapon(kind: Kind) -> bool:
-	return kind == Kind.CANNON or kind == Kind.LASER
+	return kind == Kind.CANNON or kind == Kind.LASER or kind == Kind.SHIP
 
 
 ## How big a hole a hit makes, as an angle on the planet. Small bombs leave small pits.

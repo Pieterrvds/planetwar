@@ -4,7 +4,7 @@ extends Node3D
 ## Knows nothing about touch, camera or buttons.
 
 signal message(text: String, tone: String)
-signal shot_fired(from: Planet, beam: bool)
+signal shot_fired(from: Planet, weapon: Building)
 signal planet_lost(planet: Planet)
 signal event_started(kind: String)
 ## A planet is about to break through. The match waits until arrive() is called.
@@ -38,11 +38,13 @@ var _shower_left := 0
 var _phase := 0
 
 
-func start(new_length: int, new_difficulty: int, seed_base: int) -> void:
+func start(new_length: int, new_difficulty: int, seed_base: int, enemies: Array[int] = []) -> void:
 	length = new_length
 	difficulty = new_difficulty
-	for i in Reality.ALL.size():
-		var p := _add_planet(i, seed_base + i * 77)
+	var worlds: Array[int] = [0]
+	worlds.append_array(enemies if enemies.size() == 2 else Reality.draw_enemies())
+	for i in worlds.size():
+		var p := _add_planet(i, seed_base + i * 77, worlds[i])
 		p.max_hp = Balance.PLANET_HP * Balance.LENGTHS[length].hp
 		p.hp = p.max_hp
 		p.price = Balance.LENGTHS[length].price
@@ -56,10 +58,12 @@ func start(new_length: int, new_difficulty: int, seed_base: int) -> void:
 	_after_setup()
 
 
-func _add_planet(i: int, new_seed: int) -> Planet:
+func _add_planet(i: int, new_seed: int, reality: int) -> Planet:
 	var p := Planet.new()
 	add_child(p)
-	p.setup(i, new_seed)
+	var span: Dictionary = Balance.LENGTHS[length]
+	p.vigour = span.hp * 60.0 / span.minutes
+	p.setup(i, new_seed, reality)
 	planets.append(p)
 	p.died.connect(_on_planet_died.bind(p))
 	return p
@@ -158,12 +162,13 @@ func _move_planets() -> void:
 
 func _check_target(p: Planet) -> void:
 	if p.target == null or not p.target.in_play():
-		p.aim = Vector3.ZERO
+		p.aim_for(Vector3.ZERO)
 		p.target = null
 		for other in planets:
 			if other != p and other.in_play():
 				p.target = other
 				break
+	p.follow_prey()
 
 
 func _auto_fire(p: Planet) -> void:
@@ -185,17 +190,23 @@ func launch(from: Planet, weapon: Building) -> bool:
 	var s := weapon.stats
 	var beam := weapon.kind == Balance.Kind.LASER
 	var t := closeness()
+	var world := from.palette
+	var fury := 1.0 + float(world.rage) * (1.0 - from.hp / from.max_hp)
 	var details := {
-		"damage": s.damage * (1.0 + from.totals.damage_share) * lerpf(Balance.RANGE_DAMAGE.x, Balance.RANGE_DAMAGE.y, t),
-		"crater": s.crater, "pierce": s.pierce, "raze": s.raze, "drain": s.drain, "flight": s.flight, "beam": beam,
+		"look": [weapon.kind, weapon.main_path(), weapon.best_tier()],
+		"damage": fury * float(world.beams if beam else world.shells) * s.damage * (1.0 + from.totals.damage_share) * lerpf(Balance.RANGE_DAMAGE.x, Balance.RANGE_DAMAGE.y, t),
+		"crater": s.crater, "pierce": s.pierce, "raze": s.raze * world.burn, "drain": s.drain + world.poison, "flight": s.flight, "beam": beam,
 	}
 	var accuracy: float = (s.accuracy + from.totals.accuracy_share) * lerpf(Balance.RANGE_ACCURACY.x, Balance.RANGE_ACCURACY.y, t)
 	var up := (from.global_basis * weapon.dir).normalized()
 	for i in int(s.shots):
 		var start := weapon.to_global(Vector3(randf_range(-0.06, 0.06), 0.6, randf_range(-0.06, 0.06)))
-		_add_shot(from, from.target, from.target.landing_spot(from.aim, accuracy), start, up, details,
-			lerpf(Balance.FLIGHT_TIME.x, Balance.FLIGHT_TIME.y, t) * (1.0 + 0.09 * i))
-	shot_fired.emit(from, beam)
+		var landing := from.target.landing_spot(from.aim, accuracy)
+		var shot := _add_shot(from, from.target, landing, start, up, details,
+			lerpf(Balance.FLIGHT_TIME.x, Balance.FLIGHT_TIME.y, t) * (1.0 + (0.09 if beam else 0.05) * i))
+		if s.get("home", 0.0) > 0.0 and from.prey != null and landing.angle_to(from.prey.dir) < 0.2:
+			shot.chase = from.prey
+	shot_fired.emit(from, weapon)
 	return true
 
 
@@ -282,7 +293,7 @@ func fling_asteroid(a: Asteroid) -> void:
 	if player().target == null:
 		return
 	var details := {"damage": Balance.ASTEROID_DAMAGE * (1.0 + 8.0 * closeness()) * sqrt(Balance.LENGTHS[length].hp),
-		"crater": 1.5, "pierce": 0.0, "raze": 2.0, "drain": 0.0, "flight": 0.8, "beam": false, "rock": a.rock}
+		"crater": 1.5, "pierce": 0.0, "raze": 2.0, "drain": 0.0, "flight": 0.4, "beam": false, "rock": a.rock}
 	_add_shot(player(), player().target, player().target.landing_spot(player().aim, 0.75), a.global_position,
 		Vector3.UP, details, lerpf(Balance.FLIGHT_TIME.x, Balance.FLIGHT_TIME.y, closeness()))
 	asteroids.erase(a)
@@ -364,10 +375,13 @@ func from_save(d: Dictionary) -> void:
 	_asteroid_wait = d.asteroid_wait
 	_event_wait = d.event_wait
 	for i in d.planets.size():
-		_add_planet(i, int(d.planets[i].seed)).from_save(d.planets[i])
+		_add_planet(i, int(d.planets[i].seed), int(d.planets[i].get("reality", i))).from_save(d.planets[i])
 	for i in planets.size():
 		var t := int(d.planets[i].target)
 		planets[i].target = planets[t] if t >= 0 else null
+		var prey := int(d.planets[i].get("prey", -1))
+		if t >= 0 and prey >= 0:
+			planets[i].prey = planets[t].buildings[prey]
 	if d.event != "":
 		_set_event(d.event)
 		_event_left = d.event_left
