@@ -2,7 +2,7 @@ class_name Person
 extends MeshInstance3D
 ## Someone who lives on a planet. Wanders around, or walks to a building and works on it.
 
-const SIZE := 0.62
+const SIZE := 0.68
 
 var dir: Vector3
 ## The building this person is walking to or working on.
@@ -10,6 +10,7 @@ var site: Building
 var at_work := false
 
 var _planet: Planet
+var _poses: Array[ArrayMesh] = []
 var _target: Vector3
 var _speed := 1.0
 var _pause := 0.0
@@ -20,11 +21,13 @@ var _ground := 0.0
 var _ground_timer := 0.0
 
 
-func setup(planet: Planet, start: Vector3, look: ArrayMesh) -> void:
+func setup(planet: Planet, start: Vector3, poses: Array[ArrayMesh]) -> void:
 	_planet = planet
 	dir = start
 	_target = start
-	mesh = look
+	_poses = poses
+	if not _poses.is_empty():
+		mesh = _poses[1]
 	_ground = planet.terrain.surface_radius(dir)
 	_place(0.0)
 
@@ -67,6 +70,14 @@ func tick(delta: float) -> void:
 	elif at_work:
 		hop = absf(sin(_clock * 9.0)) * 0.015
 	_place(hop)
+	if not _poses.is_empty():
+		var step := 1
+		if moving:
+			step = [0, 1, 2, 1][int(_clock * (14.0 if _panic > 0.0 else 8.0)) % 4]
+		elif at_work:
+			step = 0 if int(_clock * 5.0) % 2 == 0 else 1
+		if mesh != _poses[step]:
+			mesh = _poses[step]
 
 
 func _next_stroll() -> Vector3:

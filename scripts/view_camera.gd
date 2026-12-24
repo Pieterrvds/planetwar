@@ -7,6 +7,8 @@ enum View { PLANET, MAP, CINEMA }
 const NEAR := 4.6
 const FAR := 16.0
 const START := 11.8
+## How far the camera leans over when you are close, so you see buildings from the side.
+const LEAN := 0.88
 
 var view := View.PLANET
 var focus: Planet
@@ -47,7 +49,11 @@ func _goal(planets: Array[Planet]) -> Transform3D:
 			return Transform3D(Basis.looking_at(cinema_at - at), at)
 	# A little above the planet, which leaves room for the enemies in the sky.
 	var center := focus.global_position if focus else Vector3.ZERO
-	return Transform3D(Basis.IDENTITY, center + Vector3(0, zoom * (0.075 - 0.21 * _lift), zoom))
+	var up := zoom * (0.075 - 0.21 * _lift)
+	var lean := LEAN * smoothstep(START - 1.5, NEAR, zoom)
+	var away := zoom - Balance.PLANET_RADIUS
+	var from := Vector3(0, -sin(lean) * away + up * cos(lean), Balance.PLANET_RADIUS + cos(lean) * away)
+	return Transform3D(Basis(Vector3.RIGHT, lean), center + from)
 
 
 func _map_goal(planets: Array[Planet]) -> Transform3D:
@@ -68,4 +74,4 @@ func _map_goal(planets: Array[Planet]) -> Transform3D:
 		var local := turn.inverse() * (at - middle)
 		back = maxf(back, local.z + (absf(local.x) + 3.4) / kx)
 		back = maxf(back, local.z + (absf(local.y) + 3.4) / ky)
-	return Transform3D(turn, middle + turn * Vector3(0, -back * 0.02, back * map_zoom))
+	return Transform3D(turn, middle + turn * Vector3(0, -back * 0.045, back * map_zoom))

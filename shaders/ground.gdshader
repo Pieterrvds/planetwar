@@ -22,7 +22,8 @@ void fragment() {
 	vec3 fine = sample3(spot * 1.1 + 0.37, w);
 	float shade = 0.72 + rough.g * 0.32 + fine.g * 0.34;
 	shade *= 1.0 - 0.2 * smoothstep(0.72, 0.95, rough.b);
-	ALBEDO = COLOR.rgb * shade;
+	vec3 base = mix(vec3(dot(COLOR.rgb, vec3(0.3, 0.6, 0.1))), COLOR.rgb, 0.8);
+	ALBEDO = base * shade;
 	// Small bumps: the noise pushes the normal around a little.
 	vec3 push = (rough - 0.5) * 0.55 + (fine - 0.5) * 0.6;
 	NORMAL = normalize(NORMAL + (VIEW_MATRIX * MODEL_MATRIX * vec4(push, 0.0)).xyz);

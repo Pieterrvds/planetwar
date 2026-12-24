@@ -164,8 +164,8 @@ func _color_at(dir: Vector3) -> Color:
 	color = color.lerp(palette.low, smoothstep(0.015, 0.06, n))
 	color = color.lerp(palette.wild, smoothstep(-0.05, 0.3, wild) * smoothstep(0.03, 0.09, n))
 	var high := smoothstep(0.12, 0.42, n) * (0.35 + ridge)
-	color = color.lerp(palette.rock, smoothstep(0.3, 0.6, high))
-	color = color.lerp(palette.snow, smoothstep(0.86, 1.02, high))
+	color = color.lerp(palette.rock, smoothstep(0.42, 0.78, high))
+	color = color.lerp(palette.snow, smoothstep(0.98, 1.14, high))
 	var pole := absf(dir.y) + wild * 0.12
 	color = color.lerp(palette.snow, smoothstep(0.93, 0.98, pole * (0.94 + 0.06 * palette.caps)) * minf(1.0, palette.caps))
 	for c: Array in craters:

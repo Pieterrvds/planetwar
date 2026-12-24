@@ -28,10 +28,10 @@ void sky() {
 	float band = dot(dir, normalize(vec3(0.55, 0.6, 0.32)));
 	float dust = texture(noise, uv * 0.55).r * 0.6 + texture(noise, uv * 1.7 + 0.4).r * 0.4;
 	float milky = exp(-band * band * 9.0) * smoothstep(0.25, 0.95, dust);
-	vec3 color = vec3(0.006, 0.009, 0.02);
-	color += milky * vec3(0.1, 0.12, 0.2);
-	color += exp(-band * band * 26.0) * pow(dust, 3.0) * vec3(0.26, 0.15, 0.13);
-	color += pow(texture(noise, uv * 0.3 + 0.2).g, 3.0) * vec3(0.05, 0.025, 0.09);
+	vec3 color = vec3(0.012, 0.016, 0.045);
+	color += milky * vec3(0.13, 0.17, 0.36);
+	color += exp(-band * band * 26.0) * pow(dust, 3.0) * vec3(0.4, 0.2, 0.26);
+	color += pow(texture(noise, uv * 0.3 + 0.2).g, 3.0) * vec3(0.13, 0.05, 0.24);
 	float s = 1.7 * stars(dir, 46.0, 0.86) * 0.9 + stars(dir, 90.0, 0.8) * 0.6 * (0.5 + milky) + stars(dir, 19.0, 0.95) * 1.2;
 	color += s * mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.86, 0.7), hash(floor(dir * 46.0) + 5.0));
 	// The tear grows as the planets close in.

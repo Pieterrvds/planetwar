@@ -177,7 +177,7 @@ func _process(delta: float) -> void:
 	_aim_weapons()
 	_update_markers()
 	_update_detail()
-	camera.lift = 1.0 if hud.sheet_open() else 0.0
+	camera.lift = 1.0 if hud.sheet_open() else (-0.8 if state == State.TITLE else 0.0)
 	camera.tick(delta, war.planets)
 	if state != State.TITLE:
 		space.set_shader_parameter("tension", war.closeness() if war.peace_left() <= 0.0 else 0.0)
