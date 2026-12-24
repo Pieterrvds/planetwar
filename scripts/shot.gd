@@ -90,3 +90,26 @@ func _keep_outside(p: Vector3, center: Vector3, margin: float) -> Vector3:
 	var away := p - center
 	var least := Balance.PLANET_RADIUS + margin
 	return center + away.normalized() * least if away.length() < least else p
+
+
+# --- Saving ---
+
+func to_save() -> Dictionary:
+	var plain := info.duplicate()
+	plain.erase("rock")
+	return {"source": source.index, "target": target.index, "landing": to_list(target_dir), "start": to_list(_start),
+		"up": to_list(_start_up), "info": plain, "time": _time, "duration": _duration, "reflected": reflected}
+
+
+func from_save(d: Dictionary) -> void:
+	_time = d.time
+	_duration = d.duration
+	reflected = d.reflected
+
+
+static func to_list(v: Vector3) -> Array:
+	return [v.x, v.y, v.z]
+
+
+static func to_vector(a: Array) -> Vector3:
+	return Vector3(a[0], a[1], a[2])

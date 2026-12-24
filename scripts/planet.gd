@@ -13,6 +13,9 @@ signal died
 const SHARED := ["people", "ore", "energy", "science", "soldiers", "ore_share", "build_speed", "repair", "tough",
 	"damage_share", "accuracy_share", "reload_cut", "shot_saving", "shield_saving", "armour", "discount"]
 
+## No matter how many upgrades you buy, these never go higher.
+const CAPS := {"ore_share": 4.0, "reload_cut": 0.6, "shot_saving": 0.7, "shield_saving": 0.7, "armour": 0.6, "discount": 0.45}
+
 var index := 0
 var reality := 0
 var palette: Dictionary
@@ -102,7 +105,7 @@ func tick(delta: float) -> void:
 			_finish_research()
 	for b in buildings:
 		b.tick(delta)
-		if not b.is_built():
+		if not b.is_built() and not b.ruined:
 			_build_site(b, delta)
 	if population < people_capacity():
 		population = minf(population + delta * 0.8, people_capacity())
@@ -130,6 +133,7 @@ func set_detail(on: bool) -> void:
 	if on == _detail:
 		return
 	_detail = on
+	terrain.upload_pause = 0.25 if on else 1.0
 	if _trees:
 		_trees.visible = on
 	for p in people:
@@ -150,12 +154,8 @@ func recount() -> void:
 				if totals.has(key) and not (Balance.is_weapon(b.kind) and key == "energy") \
 						and not (b.kind == Balance.Kind.SHIELD and key == "energy"):
 					totals[key] += b.stats[key]
-	totals.ore_share = minf(totals.ore_share, 4.0)
-	totals.reload_cut = minf(totals.reload_cut, 0.6)
-	totals.shot_saving = minf(totals.shot_saving, 0.7)
-	totals.shield_saving = minf(totals.shield_saving, 0.7)
-	totals.armour = minf(totals.armour, 0.6)
-	totals.discount = minf(totals.discount, 0.4)
+	for key: String in CAPS:
+		totals[key] = minf(totals[key], CAPS[key])
 	var crews := soldiers() / Balance.CREW
 	for b in buildings:
 		b.toughness = 1.0 + totals.tough
@@ -239,6 +239,9 @@ func upgrade_problem(b: Building, path: int) -> String:
 		return why
 	if b.tiers[path] + 1 > tech[Balance.BUILDINGS[b.kind].field]:
 		return "Needs research"
+	var fx: Dictionary = Upgrades.next(b.kind, b.tiers, path)[2]
+	if fx.keys().all(func(key: String) -> bool: return CAPS.has(key) and totals[key] > CAPS[key] - 0.001):
+		return "Maximum reached"
 	if ore < upgrade_cost(b, path):
 		return "Not enough ore"
 	return ""
@@ -347,7 +350,7 @@ func next_repair(who: Handyman, any: bool) -> Building:
 	var best: Building = null
 	var best_score := 0.0
 	for b in buildings:
-		if b.ruined or not b.is_built() or b.health >= 0.98 or (not any and not b.wanted):
+		if b.ruined or not b.is_built() or b.health >= (1.0 if b.wanted else 0.98) or (not any and not b.wanted):
 			continue
 		var taken := handymen.any(func(h: Handyman) -> bool: return h != who and h.site == b)
 		if taken:
@@ -415,7 +418,10 @@ func _finish_research() -> void:
 # --- War ---
 
 func shot_energy(b: Building) -> float:
-	return b.stats.energy * (1.0 - totals.shot_saving)
+	# Heavier shots need more energy.
+	var base: Dictionary = Upgrades.BASE[b.kind]
+	var power: float = b.stats.damage * b.stats.shots / (base.damage * base.shots)
+	return b.stats.energy * pow(power, Balance.SHOT_ENERGY_GROWTH) * (1.0 - totals.shot_saving)
 
 
 func loaded_weapons() -> Array[Building]:
@@ -536,6 +542,10 @@ func _scar(dir: Vector3, size: float) -> void:
 	for b in buildings:
 		if b.dir.angle_to(dir) < 0.3:
 			b.position = b.dir * terrain.surface_radius(b.dir)
+	_fell_trees(dir, size)
+
+
+func _fell_trees(dir: Vector3, size: float) -> void:
 	if _trees:
 		for i in _tree_dirs.size():
 			if _tree_dirs[i].angle_to(dir) < size * 1.3:
@@ -690,14 +700,13 @@ func from_save(d: Dictionary) -> void:
 	aim = Vector3(d.aim[0], d.aim[1], d.aim[2])
 	auto_fire = d.auto_fire
 	basis = Basis(Quaternion(d.turn[0], d.turn[1], d.turn[2], d.turn[3]).normalized())
+	var craters: Array[Array] = []
 	for c: Array in d.craters:
-		_scar_saved(Vector3(c[0], c[1], c[2]).normalized(), c[3])
+		craters.append([Vector3(c[0], c[1], c[2]).normalized(), float(c[3])])
+		_fell_trees(craters[-1][0], craters[-1][1])
+	terrain.set_craters(craters)
 	for s: Dictionary in d.buildings:
 		_add_building(int(s.kind) as Balance.Kind, int(s.slot)).from_save(s)
 	recount()
 	population = d.population
 	_match_people()
-
-
-func _scar_saved(dir: Vector3, size: float) -> void:
-	terrain.add_crater(dir, size)

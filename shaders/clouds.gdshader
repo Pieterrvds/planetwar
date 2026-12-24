@@ -21,5 +21,6 @@ void fragment() {
 	ALBEDO = tint;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
-	ALPHA = cover * amount * fade;
+	// Thin out towards the edge, where you look along the layer.
+	ALPHA = cover * amount * fade * smoothstep(0.02, 0.42, dot(NORMAL, VIEW));
 }

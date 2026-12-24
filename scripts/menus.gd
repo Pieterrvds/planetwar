@@ -27,6 +27,9 @@ func _page(dark: float) -> VBoxContainer:
 	var shade := ColorRect.new()
 	shade.color = Color(0.01, 0.015, 0.03, dark)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Wide enough for every screen.
+	shade.offset_left = -4000
+	shade.offset_right = 4000
 	add_child(shade)
 	var page := Ui.column(self, 16)
 	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -138,7 +141,7 @@ func end(won: bool, collided: bool, minutes: int) -> void:
 			else "The realities crashed together. Another planet was stronger.", 29, Ui.TEXT)
 	else:
 		_text(page, "Every other reality is gone." if won else "Your reality fell apart. There are plenty more.", 29, Ui.TEXT)
-	_text(page, "You played for %d minutes." % minutes)
+	_text(page, "The match lasted %d minutes." % minutes)
 	Ui.space(page)
 	_big(page, "NEW GAME", setup, true)
 	_big(page, "MAIN MENU", title_pressed.emit)

@@ -48,13 +48,12 @@ static func shatter(parent: Node3D, planet: Planet) -> void:
 	var center := planet.global_position
 	var p := planet.palette
 	var colors: Array[Color] = [p.rock, p.scorch, p.low, p.rock, p.scorch, p.wild]
-	var glowing := ModelKit.light_material(Color(1.0, 0.35, 0.08), 1.6)
 	for i in 46:
 		var chunk := MeshInstance3D.new()
 		var size := rng.randf_range(0.2, 1.0)
-		chunk.mesh = ModelKit.new().rock(size, colors[i % colors.size()], rng).mesh()
-		if i % 4 == 0:
-			chunk.material_override = glowing
+		var hot := i % 4 == 0
+		var color: Color = Color("ff6a1c") if hot else colors[i % colors.size()]
+		chunk.mesh = ModelKit.new().look(0.0, 0.55 if hot else 0.0).rock(size, color, rng).mesh()
 		parent.add_child(chunk)
 		var dir := Planet.random_dir()
 		chunk.global_position = center + dir * rng.randf_range(0.4, 2.7)

@@ -352,6 +352,8 @@ func strongest() -> Planet:
 func to_save() -> Dictionary:
 	return {"version": 2, "elapsed": elapsed, "length": length, "difficulty": difficulty,
 		"asteroid_wait": _asteroid_wait, "event_wait": _event_wait,
+		"event": event, "event_left": _event_left, "shower_left": _shower_left,
+		"shots": shots.map(func(s: Shot) -> Dictionary: return s.to_save()),
 		"planets": planets.map(func(p: Planet) -> Dictionary: return p.to_save())}
 
 
@@ -366,4 +368,12 @@ func from_save(d: Dictionary) -> void:
 	for i in planets.size():
 		var t := int(d.planets[i].target)
 		planets[i].target = planets[t] if t >= 0 else null
+	if d.event != "":
+		_set_event(d.event)
+		_event_left = d.event_left
+		_shower_left = int(d.shower_left)
 	_after_setup()
+	for s: Dictionary in d.shots:
+		var shot := _add_shot(planets[int(s.source)], planets[int(s.target)], Shot.to_vector(s.landing),
+			Shot.to_vector(s.start), Shot.to_vector(s.up), s.info, 1.0)
+		shot.from_save(s)

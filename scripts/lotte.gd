@@ -85,7 +85,11 @@ func tick(delta: float, covered: bool) -> void:
 		_text.visible_characters = 0
 		Sound.play("talk")
 		Sound.buzz(140)
-	if _talking and (_time > _show_time or covered):
+	if _talking and covered and _time * TYPE_SPEED < _text.text.length() + 25:
+		# Interrupted. She will say it again when there is room.
+		_queue.push_front(_text.text)
+		_talking = false
+	if _talking and _time > _show_time:
 		_talking = false
 	_slide = move_toward(_slide, 1.0 if _talking else 0.0, delta * 4.5)
 	visible = _slide > 0.0
@@ -162,9 +166,14 @@ func _advise(p: Planet, war: War) -> void:
 		if b.is_built() and b.health < 0.6 and not b.ruined:
 			if once("repair", "The %s is damaged. Tap it and call the handyman, he will fix it." % b.title()):
 				return
-	if p.handymen.is_empty() and once("no_handyman%d" % p.count(Balance.Kind.WORKSHOP, false),
-			"We have no handyman. Build a Handyman Hut, or nobody will repair the damage."):
-		return
+	if p.handymen.is_empty():
+		var huts := p.buildings.filter(func(b: Building) -> bool: return b.kind == Balance.Kind.WORKSHOP)
+		if huts.is_empty():
+			if once("no_hut", "We have no handyman. Build a Handyman Hut, or nobody will repair the damage."):
+				return
+		elif huts.all(func(b: Building) -> bool: return b.ruined):
+			if once("hut_ruined", "The Handyman Hut is destroyed. Tap the ruin and rebuild it, or nobody will repair the damage."):
+				return
 	if p.count(Balance.Kind.LAB, false) == 0 and war.closeness() > 0.05:
 		if once("lab", "Please build me a Lab! With research we can unlock tier 3 and higher."):
 			return

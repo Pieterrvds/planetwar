@@ -136,6 +136,7 @@ func pause() -> void:
 		return
 	Sound.play("click")
 	save()
+	_release_fingers()
 	state = State.PAUSED
 	hud.menus.pause()
 
@@ -203,6 +204,7 @@ func _update_detail() -> void:
 # --- The breach ---
 
 func _on_breach(p: Planet) -> void:
+	_release_fingers()
 	state = State.BREACH
 	placing = -1
 	close_sheets()
@@ -226,6 +228,8 @@ func _on_breach(p: Planet) -> void:
 
 
 func _on_breach_done(p: Planet) -> void:
+	if war.over:
+		return
 	war.arrive(p)
 	camera.view = ViewCamera.View.PLANET
 	hud.show_game(true)
@@ -264,6 +268,8 @@ func visit(p: Planet) -> void:
 	camera.view = ViewCamera.View.PLANET
 	camera.focus = p
 	camera.zoom = ViewCamera.START
+	if p != war.player():
+		hud.lotte.told["target"] = true
 
 
 func show_map() -> void:
@@ -332,7 +338,9 @@ func fire_all() -> void:
 	elif p.target == null:
 		_refuse("There is nobody to fire at yet")
 	elif p.loaded_weapons().is_empty():
-		_refuse("Reloading")
+		var weapons := p.buildings.filter(func(b: Building) -> bool: return Balance.is_weapon(b.kind) and b.is_active())
+		_refuse("Reloading" if weapons.any(func(b: Building) -> bool: return b.manned)
+			else "No soldiers to operate your weapons")
 	else:
 		var fired := 0
 		for w in p.loaded_weapons():
@@ -356,7 +364,8 @@ func _on_upgrade(path: int) -> void:
 		Sound.play("upgrade")
 		Sound.buzz(45)
 	else:
-		_refuse({"Needs research": "Research tier %d in a Lab first" % (b.tiers[path] + 1),
+		_refuse({"Needs research": "Research %s tier %d in a Lab first" % [
+				String(Balance.FIELDS[Balance.BUILDINGS[b.kind].field]).to_lower(), b.tiers[path] + 1],
 			"Path closed": "A building can follow two paths, and only one past tier 2"}.get(problem, problem))
 
 
@@ -490,6 +499,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_zoom_by(1.08)
 	elif event is InputEventMagnifyGesture:
 		_zoom_by(1.0 / event.factor)
+
+
+func _release_fingers() -> void:
+	_fingers.clear()
+	_grabbed = null
+	_spin = Vector2.ZERO
 
 
 func _on_touch(event: InputEventScreenTouch) -> void:

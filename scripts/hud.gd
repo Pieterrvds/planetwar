@@ -302,6 +302,11 @@ func _label_action(key: String, text: String, icon: String, usable: bool, lit :=
 
 ## Phones have notches and rounded corners. Stay out of them.
 func _keep_clear_of_notch() -> void:
+	# On a wide screen the buttons stay together in the middle.
+	var spare := maxf(0.0, (_root.get_viewport_rect().size.x - 860.0) * 0.5)
+	for c: Control in [_game, menus]:
+		c.offset_left = spare
+		c.offset_right = -spare
 	if not OS.has_feature("mobile") or OS.has_feature("web"):
 		return
 	var screen := Vector2(DisplayServer.window_get_size())

@@ -36,14 +36,14 @@ const COST_GROWTH := 0.16
 ## How long the planets take to collide. Prices and planet strength grow along with it.
 ## peace = minutes to build in silence before the first planet breaks through.
 const LENGTHS := [
-	{"name": "Quick", "minutes": 20.0, "peace": 2.0, "price": 0.4, "hp": 0.22, "bots": 0.68, "text": "20 minutes"},
+	{"name": "Quick", "minutes": 20.0, "peace": 2.0, "price": 0.4, "hp": 0.22, "bots": 0.6, "text": "20 minutes"},
 	{"name": "Standard", "minutes": 60.0, "peace": 4.0, "price": 1.0, "hp": 1.0, "bots": 1.0, "text": "1 hour"},
 	{"name": "Epic", "minutes": 180.0, "peace": 6.0, "price": 2.2, "hp": 7.0, "bots": 1.0, "text": "3 hours"},
 ]
 
 ## income = how fast the bots earn, pause = how long they hesitate, focus = how often they pick you.
 const DIFFICULTIES := [
-	{"name": "Easy", "income": 0.55, "pause": 2.0, "focus": 0.35},
+	{"name": "Easy", "income": 0.4, "pause": 3.0, "focus": 0.2},
 	{"name": "Normal", "income": 0.8, "pause": 1.2, "focus": 0.45},
 	{"name": "Hard", "income": 1.0, "pause": 0.7, "focus": 0.6},
 ]
@@ -65,6 +65,8 @@ const BUILDERS_PER_SITE := 2
 const WALK_SPEED := 0.4
 
 const FREE_SOLDIERS := 4
+## 0 = upgraded weapons use no extra energy, 1 = energy grows as fast as the damage.
+const SHOT_ENERGY_GROWTH := 0.55
 const CREW := 2
 
 ## Research time in lab seconds for tiers 3, 4 and 5.

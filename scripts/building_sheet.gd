@@ -118,7 +118,7 @@ func _refresh_health(planet: Planet, b: Building) -> void:
 	_health.modulate = Ui.health_color(b.health)
 	_health_text.text = "Health %d / %d" % [ceili(b.health * b.max_hp()), roundi(b.max_hp())]
 	_sell.text = "Sure?" if _sell_armed else "Sell +%s" % Ui.number(planet.sell_price(b))
-	_sell.disabled = not b.is_built()
+	_sell.disabled = not b.is_built() and not b.ruined
 	_repair.disabled = false
 	if b.ruined:
 		_state.text = "Destroyed. Rebuild it and it keeps its upgrades"
@@ -158,8 +158,9 @@ func _describe(planet: Planet, b: Building) -> String:
 		Balance.Kind.WORKSHOP: return "%d handyman, repairs %d per second" % [s.men, s.fix]
 	if not b.manned:
 		return "No soldiers to operate it"
-	return "%s damage, fires every %.1f s" % [
-		Ui.number(s.damage * s.shots * (1.0 + planet.totals.damage_share)), s.reload * (1.0 - planet.totals.reload_cut)]
+	return "%s damage every %.1f s for %s energy" % [
+		Ui.number(s.damage * s.shots * (1.0 + planet.totals.damage_share)), s.reload * (1.0 - planet.totals.reload_cut),
+		Ui.number(ceilf(planet.shot_energy(b)))]
 
 
 func _refresh_lab(planet: Planet) -> void:
@@ -195,6 +196,9 @@ func _refresh_path(planet: Planet, b: Building, path: int) -> void:
 		card.cost.text = problem if b.is_active() else ""
 	elif problem == "Needs research":
 		card.cost.text = "Research first"
+	elif problem == "Maximum reached":
+		card.icon.hide()
+		card.cost.text = "Maximum"
 	else:
 		card.cost.text = Ui.number(planet.upgrade_cost(b, path))
 	card.cost.modulate = Ui.RED if problem == "Not enough ore" else (Color.WHITE if problem == "" else Ui.DIM)

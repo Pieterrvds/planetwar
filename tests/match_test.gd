@@ -59,6 +59,18 @@ func _handyman() -> void:
 	_check(me.request_repair(house), "you can ask for a repair")
 	_run(war, 60.0)
 	_check(house.health > 0.99, "the handyman should have repaired it, health is %.2f" % house.health)
+	# A scratch counts too when you ask for it.
+	house.damage(house.max_hp() * 0.01)
+	me.request_repair(house)
+	_run(war, 40.0)
+	_check(house.health >= 1.0, "a requested repair of a scratch should happen")
+	# A building site that is destroyed stays a ruin.
+	me.ore = 1000.0
+	me.start_building(Balance.Kind.MINE, me.free_slots()[0])
+	var site: Building = me.buildings.back()
+	me._hurt(site, 100000.0)
+	_run(war, 40.0)
+	_check(site.ruined and not site.is_built(), "nobody should finish a destroyed building site")
 	house.damage(house.max_hp() * 2.0)
 	_check(house.ruined, "too much damage ruins a building")
 	me.ore = 1000.0
@@ -127,6 +139,8 @@ func _saving() -> void:
 	var war := _new_war(0, 1, 11)
 	war.breach.connect(func(p: Planet) -> void: war.arrive(p))
 	_run(war, 420.0, Bot.new(war.player(), 0.6, 0.0))
+	while war.shots.is_empty():
+		war.step(0.1)
 	SaveGame.write(war, {"hello": true})
 	var data := SaveGame.read()
 	_check(not data.is_empty(), "the match can be read back")
@@ -148,6 +162,8 @@ func _saving() -> void:
 			var y := b.buildings[j]
 			_check(x.kind == y.kind and x.tiers == y.tiers and x.ruined == y.ruined and absf(x.health - y.health) < 0.001,
 				"building %d of planet %d is the same" % [j, i])
+	_check(war.shots.size() == copy.shots.size() and not war.shots.is_empty(), "shots in the air are kept")
+	_check(war.event == copy.event, "the event goes on")
 	_check(is_equal_approx(war.elapsed, copy.elapsed), "the clock continues")
 	_run(copy, 120.0, Bot.new(copy.player(), 0.6, 0.0))
 	_check(copy.elapsed > war.elapsed + 100.0 or copy.over, "the loaded match goes on")
