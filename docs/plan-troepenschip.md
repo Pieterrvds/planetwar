@@ -43,7 +43,15 @@ Lasers raken het schip gemakkelijker, kanonnen doen meer schade.
 - De verdediger zet zijn eigen soldaten in. Een Military Base dicht bij de landingsplaats
   helpt, dus de plaats van je bases wordt belangrijk.
 - Schildkoepels houden schoten tegen, maar geen soldaten.
-- Winnen de aanvallers, dan vernielen ze gebouwen en stelen ze ore, tot ze verslagen zijn.
+
+### De raid
+
+- Voor het vertrek kies je de opdracht:
+  - **Sabotage**: één gebouw naar keuze uitschakelen. Het moet daarna hersteld worden.
+  - **Steal ore**: zoveel ore meenemen als de soldaten kunnen dragen.
+- Is de opdracht klaar, dan lopen de soldaten terug naar het schip en vliegen ze naar huis.
+  Wie overleeft, is weer beschikbaar. Gestolen ore telt pas als het schip thuis landt.
+- De verdediger kan ook het vertrekkende schip nog neerschieten.
 
 ## 5. Omgekeerd
 
@@ -59,7 +67,8 @@ Lasers raken het schip gemakkelijker, kanonnen doen meer schade.
 4. Vijanden die schepen sturen en neerschieten
 5. Geluid, animatie en balans
 
-## Nog te kiezen
+## Beslist
 
-- Kunnen overlevende soldaten terugkeren, of is het een enkele reis?
-- Kan je een verzwakte planeet ook veroveren in plaats van vernietigen?
+- Overlevende soldaten keren terug.
+- Planeten veroveren kan niet: twee planeten tegelijk beheren is te complex, en wie voorstaat wordt dan alleen maar sterker.
+  De raid komt in de plaats.

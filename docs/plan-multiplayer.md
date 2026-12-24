@@ -25,8 +25,7 @@ Wat daarvoor nog moet veranderen in de regels:
 - vier planeten tegelijk (team tegen bots) is één meer dan nu: nameten op de gsm;
 - teamgenoten kunnen elkaar niet raken, en winnen als de laatste vijandelijke planeet valt.
 
-Nog te kiezen: verdelen twee spelers op één planeet de taken (één bouwt, één vuurt), of mag iedereen alles?
-Voorstel: iedereen mag alles, en je ziet met een kleurtje wat de ander aan het doen is.
+Beslist: twee spelers op één planeet mogen allebei alles. Je ziet met een kleurtje wat de ander aan het doen is.
 
 ## Technisch
 
@@ -39,5 +38,5 @@ Voorstel: iedereen mag alles, en je ziet met een kleurtje wat de ander aan het d
 ## Volgorde
 
 1. Begin met "ieder een planeet" voor twee spelers. De andere vormen bouwen daarop verder.
-2. Planet Fight eerst als proef is het eenvoudigst: korte matchen en minder om door te sturen.
+2. Eerst in Planet Fight (beslist): korte matchen en minder om door te sturen.
 3. Daarna dezelfde aanpak in Planet War, met bewaren en verder spelen voor twee.
